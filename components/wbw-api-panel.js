@@ -1,10 +1,12 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { resultSummary } from '../lib/wbw-result';
 
 const SHIP = [['conus', 'Continental US'], ['usa', 'USA'], ['global', 'Global'], ['pickup', 'Pickup']];
+const RETRY = new Set(['publication error', 'error', 'photo failure', 'conflict', 'duplicate']);
 
 // Admin WBW panel. Sends seller id, listing ids, and the publish choice. The server fills in the account.
-export default function WbwApiPanel({ seller, selected = [], api, onSaved }) {
+export default function WbwApiPanel({ seller, selected = [], items = [], api, onSaved, onShowItem, onRetryReady }) {
   const [authorized, setAuthorized] = useState(false);
   const [health, setHealth] = useState(null);
   const [mode, setMode] = useState('draft');
@@ -57,7 +59,11 @@ export default function WbwApiPanel({ seller, selected = [], api, onSaved }) {
         const res = await call('POST', body);
         out.push(...(res.results || []));
       } catch (e) {
-        out.push({ id: ids[i], kind: 'error', message: e.message, unconfirmed: true });
+        const known = items.find(item => String(item.id) === String(ids[i]));
+        out.push({
+          id: ids[i], kind: 'error', message: e.message, unconfirmed: true,
+          title: known?.title || '', size: known?.size || '', itemStatus: known?.status ?? null,
+        });
       }
       setResults([...out]);
     }
@@ -66,6 +72,8 @@ export default function WbwApiPanel({ seller, selected = [], api, onSaved }) {
   };
   const send = () => run(() => sendIds(selected));
   const retry = () => run(() => sendIds(results.filter(r => r.unconfirmed && r.id != null).map(r => r.id)));
+  const retryOne = id => run(() => sendIds([id]));
+  useEffect(() => { onRetryReady?.(retryOne); });
   const checked = seller?.wbw_status?.last_checked;
 
   return (
@@ -96,7 +104,10 @@ export default function WbwApiPanel({ seller, selected = [], api, onSaved }) {
       {note && <p>{note}</p>}
       {err && <p className="err" role="alert">{err}</p>}
       {results.length > 0 && <ul data-wbw-results>
-        {results.map((r, n) => <li key={`${n}-${r.id}`} data-wbw-result={r.kind}>{r.id}: {r.kind}{r.message ? ` — ${r.message}` : ''}</li>)}
+        {results.map((r, n) => <li key={`${n}-${r.id}`} data-wbw-result={r.kind}>
+          <button type="button" className="result-jump" onClick={() => onShowItem?.(r)}>{resultSummary(r)}</button>
+          {RETRY.has(r.kind) && <button type="button" data-wbw-retry disabled={busy} onClick={() => retryOne(r.id)}>Retry</button>}
+        </li>)}
       </ul>}
     </section>
   );
