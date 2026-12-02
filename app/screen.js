@@ -15,6 +15,7 @@ import { WBW_ACCOUNT_LABEL, WBW_ACCOUNT_URL } from '../lib/wbw-account';
 import IntakeSubmissions from '../components/intake-submissions';
 import EncyclopediaPlaceholder from '../components/encyclopedia-placeholder';
 import WbwApiPanel from '../components/wbw-api-panel';
+import { normalizeSizedForParam, sizedForOptions, SIZED_FOR_STORAGE_KEY } from '../lib/sized-for';
 
 // Selected seller comes from ?seller= (the extension's seller dropdown uses the same names).
 const seller = () => new URLSearchParams(location.search).get('seller') || '';
@@ -109,6 +110,9 @@ export default function Screen({ admin = false }) {
   const [adj, setAdj] = useState({ value: '', unit: '%' });
   const [q, setQ] = useState('');
   const [type, setType] = useState(''); // '' = all, else items.boot value (boot or belt)
+  const [sizedFor, setSizedFor] = useState('all'); // all | men | women | kids | unset
+  const [sizedCounts, setSizedCounts] = useState(null);
+  const [sizedReady, setSizedReady] = useState(false);
   const [filter, setFilter] = useState({}); // group → FILTERS key
   const [link, setLink] = useState(''); // import source for the selected seller
   const [run, setRunState] = useState(null); // import progress: { label, done, total, busy }
@@ -127,8 +131,31 @@ export default function Screen({ admin = false }) {
   const loadSellers = () => api('GET', null, '', '/api/sellers').then(setSellers).catch(e => setErr(e.message));
   const loadPackets = () => admin ? api('GET', null, '', '/api/intake-submissions').then(setPackets).catch(e => setErr(e.message)) : Promise.resolve();
   // A seller's login is always their own items (the server enforces it); an admin picks a seller via ?seller=.
-  const load = () => (seller() || me?.seller ? api('GET', null, `?status=${tab}`).then(setItems).catch(e => setErr(e.message)) : setItems([]));
+  // sized_for is applied on the server so the list, the "select all" set, and the option counts match.
+  const loadGen = useRef(0);
+  const load = () => {
+    if (!(seller() || me?.seller)) { setItems([]); setSizedCounts(null); return; }
+    const gen = ++loadGen.current;
+    const qs = `?status=${tab}&sized_for=${encodeURIComponent(sizedFor)}`;
+    return api('GET', null, qs).then(body => {
+      if (gen !== loadGen.current) return;
+      const list = Array.isArray(body) ? body : (body?.items ?? []);
+      setItems(list);
+      setSizedCounts(Array.isArray(body) ? null : (body?.counts ?? null));
+      // Drop ids the filter no longer shows, so Delete / Export / WBW cannot hit a hidden row.
+      setSel(prev => {
+        const ids = new Set(list.map(i => i.id));
+        for (const id of prev) if (!ids.has(id)) return new Set([...prev].filter(x => ids.has(x)));
+        return prev;
+      });
+    }).catch(e => { if (gen === loadGen.current) setErr(e.message); });
+  };
   const loadRef = useRef(load); loadRef.current = load;
+  const chooseSized = id => {
+    const next = normalizeSizedForParam(id);
+    setSizedFor(next);
+    try { localStorage.setItem(SIZED_FOR_STORAGE_KEY, next); } catch { /* private mode */ }
+  };
 
   useEffect(() => {
     api('GET', null, '', '/api/me').then(m => { setMe(m); if (m.seller) setWho(m.seller); }).catch(() => {});
@@ -136,7 +163,21 @@ export default function Screen({ admin = false }) {
     loadSellers();
     loadPackets();
   }, []);
-  useEffect(() => { setSel(new Set()); setEdit(null); setFilter({}); load(); }, [tab, me?.seller]);
+  useEffect(() => {
+    let saved = 'all';
+    try { saved = localStorage.getItem(SIZED_FOR_STORAGE_KEY) || 'all'; } catch { /* private mode */ }
+    setSizedFor(normalizeSizedForParam(saved));
+    setSizedReady(true);
+  }, []);
+  useEffect(() => {
+    if (!sizedReady) return;
+    setSel(new Set()); setEdit(null); setFilter({}); load();
+  }, [tab, me?.seller, sizedFor, sizedReady]);
+  // Kids and Unset are not choices when this tab has none. Fall back to All and remember that.
+  useEffect(() => {
+    if (!sizedCounts) return;
+    if ((sizedFor === 'kids' && !sizedCounts.kids) || (sizedFor === 'unset' && !sizedCounts.unset)) chooseSized('all');
+  }, [sizedCounts, sizedFor]);
   useEffect(() => { setLink(current?.website || current?.fb_profile || ''); }, [current?.website, current?.fb_profile]);
   useEffect(() => { if (!admin && current?.name && current.intake && !current.intake.done) setIntakeOpen(true); }, [admin, current?.name, current?.intake?.done]);
   // Facebook/Depop imports run in the extension (extension/bridge.js); it reports progress back here.
@@ -443,6 +484,14 @@ export default function Screen({ admin = false }) {
           <option value="boot">Boot</option>
           <option value="belt">Belt</option>
         </select>
+        <div className="sized" role="group" aria-label="Sized for" data-sized-for={sizedFor}>
+          <span>Sized for</span>
+          {sizedForOptions(sizedCounts).map(([id, label]) => {
+            const n = sizedCounts ? sizedCounts[id] : null;
+            return <button key={id} type="button" className={sizedFor === id ? 'on' : ''} aria-pressed={sizedFor === id}
+              onClick={() => chooseSized(id)}>{label}{n == null ? '' : ` (${n})`}</button>;
+          })}
+        </div>
       </div>
 
       {shown.length > 0 && <div className="bar">
@@ -468,7 +517,7 @@ export default function Screen({ admin = false }) {
         </>}
       </div>}
 
-      {who && shown.length === 0 && <p className="empty">{q || type ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
+      {who && shown.length === 0 && <p className="empty">{q || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
 
       {groups.filter(([, , list]) => list.length).map(([k, l, list]) => {
         const f = FILTERS[filter[k]], visible = f ? list.filter(f[1]) : list;
@@ -566,7 +615,8 @@ button,select,input,textarea{font:inherit;padding:8px 12px;border:1px solid #cfc
 button:disabled{opacity:.5}
 nav{display:flex;gap:8px;margin:8px 0 12px;overflow-x:auto}
 nav button{white-space:nowrap}
-nav button.on,.primary{background:#1f6f6b;border-color:#1f6f6b;color:#fff}
+nav button.on,.sized button.on,.primary{background:#1f6f6b;border-color:#1f6f6b;color:#fff}
+.sized{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.sized span{font-size:14px;color:#4a3d31}.sized button{white-space:nowrap}
 label{display:flex;flex-direction:column;font-size:14px;color:#4a3d31;gap:4px}
 .who,.site,.tools,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
 .file{flex-direction:row;align-items:center;gap:8px;font-size:15px;color:#1f6f6b}
@@ -590,7 +640,7 @@ h2{font-size:16px;margin:16px 0 8px;color:#4a3d31;display:flex;flex-wrap:wrap;ga
 .compare{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .optimized{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
 .brand-details{font-size:14px;color:#2b2118;background:#f4efe8;border-radius:6px;padding:6px 8px}
-@media(max-width:640px){.compare,.optimized{grid-template-columns:1fr}.pics{width:100%}.who,.site,.tools{align-items:stretch}.who select,.who button,.site input,.site button,.tools input,.tools select{width:100%}}
+@media(max-width:640px){.compare,.optimized{grid-template-columns:1fr}.pics{width:100%}.who,.site,.tools{align-items:stretch}.who select,.who button,.site input,.site button,.tools input,.tools select{width:100%}.sized{width:100%}.sized span{flex:1 0 100%}.sized button{flex:1 1 calc(50% - 6px);min-height:44px}}
 .item img,.noimg{width:72px;height:72px;object-fit:cover;border-radius:6px;background:#eee;flex-shrink:0}
 .pics{display:flex;flex-wrap:wrap;gap:4px;width:152px;align-items:center}.pics img,.pics .noimg{width:72px;height:72px}.photocount{flex:1 0 100%;font-size:13px;color:#4a3d31}
 .info{display:flex;flex-direction:column;gap:4px;cursor:pointer;flex:1;min-width:0}.info small{color:#4a3d31}
