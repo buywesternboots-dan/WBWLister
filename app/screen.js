@@ -156,6 +156,30 @@ export default function Screen({ admin = false }) {
     setSel(new Set()); setEdit(null); load(); loadSellers();
     if (r && r.optimized != null) setRunState({ label: `Optimize existing: ${r.optimized} updated, ${r.failed} failed, ${r.left} still waiting. Original titles and descriptions were not changed.` });
   }).catch(e => setErr(e.message)); };
+  const reparseSizes = async (all) => {
+    setErr('');
+    try {
+      const preview = await api('PATCH', { action: 'reparse-sizes', preview: true, ...(all ? { all: true } : {}) });
+      const edit = preview.changes || 0, flagged = preview.flagged || 0;
+      if (!preview.diffs) { setRunState({ label: all ? 'Sizes already match. Nothing to change.' : 'Sizes already match this seller’s profile. Nothing to change.' }); return; }
+      const scope = all ? 'every seller' : 'this seller';
+      const heldNote = flagged ? `${flagged} of them are already on WBW and will be flagged for review instead of edited. ` : '';
+      const msg = `${preview.diffs} listings for ${scope} would change (${preview.width || 0} widths, ${preview.size || 0} sizes, ${preview.sized_for || 0} size categories). ${heldNote}Nothing is published or sent to WBW. Apply${flagged ? ` the other ${edit}` : ''}?`;
+      if (!confirm(msg)) return;
+      let cursor = 0, changed = 0, held = 0, seen = 0;
+      const total = preview.items || 0;
+      setRun({ label: 'Re-reading sizes', done: 0, total, busy: true });
+      for (;;) {
+        const r = await api('PATCH', { action: 'reparse-sizes', apply: true, cursor, limit: 25, ...(all ? { all: true } : {}) });
+        changed += r.changed || 0; held += r.flagged || 0; seen += r.scanned || 0;
+        setRun({ done: seen, total, busy: true });
+        if (!r.scanned || !r.more) break;
+        cursor = r.next;
+      }
+      setRunState({ label: `Sizes re-read: ${changed} updated, ${held} on WBW flagged for review. Nothing was published.` });
+      load();
+    } catch (e) { setRunState(null); setErr(e.message); }
+  };
   const bulk = body => act({ ids: [...sel], ...body });
   const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const lower = () => { const v = Number(adj.value); if (v > 0) bulk({ action: 'price', [adj.unit === '%' ? 'percent' : 'amount']: v }); };
@@ -339,6 +363,8 @@ export default function Screen({ admin = false }) {
         <button className="primary" onClick={() => setSellerForm(sellerFormState({ sync: 'off' }))}>+ Add seller</button></>}
         {!admin && current?.name && <button type="button" onClick={() => setIntakeOpen(true)}>{current.intake?.done ? 'Update intake' : 'Finish intake'}</button>}
         {admin && who && <button type="button" onClick={() => act({ action: 'optimize-backfill' })}>Optimize existing</button>}
+        {admin && who && <button type="button" disabled={run?.busy} onClick={() => reparseSizes(false)}>Re-read sizes</button>}
+        {admin && who && <button type="button" disabled={run?.busy} onClick={() => reparseSizes(true)}>Re-read every seller</button>}
         {admin && who && <button type="button" data-amcaso disabled={run?.busy} onClick={() => {
           const ids = sel.size ? [...sel] : shown.map(i => i.id);
           if (!ids.length) return setErr('Nothing to run AMCASO WBW on.');

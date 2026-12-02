@@ -10,6 +10,9 @@ test('photo text becomes unverified candidates and does not look like a listing 
   assert.ok(by('size').includes('10.5 D'));
   assert.ok(by('width').includes('D'));
   assert.ok(by('width').includes('EE'));
+  const hyphen = classifyPhotoText('10.5-D', 1);
+  assert.ok(hyphen.some(c => c.type === 'size' && c.text === '10.5 D'));
+  assert.ok(hyphen.some(c => c.type === 'width' && c.text === 'D'));
   assert.deepEqual(by('serial'), ['00421', '03/12/98']);
   assert.ok(by('other').includes('7') || by('other').includes('L4481'));
   for (const c of codes) {
