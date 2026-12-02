@@ -21,6 +21,7 @@ const db = {
   setStatus: wbw.setStatus,
   proposeOptimization: wbw.proposeOptimization,
   backfillOptimization: wbw.backfillOptimization,
+  reparseSizes: wbw.reparseSizes,
   editOptimization: wbw.editOptimization,
   applyOptimization: wbw.applyOptimizationToItem,
   acceptStyleCandidate: wbw.acceptStyleCandidate,
