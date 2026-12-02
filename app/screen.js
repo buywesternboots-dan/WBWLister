@@ -229,8 +229,8 @@ export default function Screen({ admin = false }) {
       .catch(e => setErr(e.message))
       .finally(() => setOptBusy(false));
   };
-  // One click: amcasoWBW runs on the server for each pair, the prepared photos become the pair's photos, and the
-  // CSV export then hands WBW those photos with title, description, and keywords inside. One request per pair.
+  // One click: amcasoWBW runs on the server for each pair. Listing photos stay the original HTTPS URLs.
+  // Edited copies are not stored. One request per pair.
   const runAmcaso = async ids => {
     if (!ids?.length) return setErr('Select at least one pair for AMCASO WBW.');
     setErr('');
@@ -246,8 +246,9 @@ export default function Screen({ admin = false }) {
     }
     const applied = done.filter(x => x.status === 'applied').length, current = done.length - applied;
     const warned = done.filter(x => x.warnings?.length).length;
+    const unhosted = done.reduce((n, x) => n + (x.needs_hosting?.length || 0), 0);
     const name = id => items.find(i => i.id === id)?.title || `#${id}`;
-    setRunState({ label: `AMCASO WBW finished: ${applied} pair(s) ready for CSV export${current ? `, ${current} already up to date` : ''}${warned ? `, ${warned} with photo warnings` : ''}${fails.length ? `, ${fails.length} failed` : ''}. Original photos kept for Undo.` });
+    setRunState({ label: `AMCASO WBW finished: ${applied} pair(s) ready${current ? `, ${current} already up to date` : ''}${warned ? `, ${warned} with photo warnings` : ''}${unhosted ? `, ${unhosted} edited photo(s) not stored` : ''}${fails.length ? `, ${fails.length} failed` : ''}. Original photo URLs kept.` });
     if (fails.length) setErr(`AMCASO WBW failed for: ${fails.map(f => `${name(f.id)} (${f.error})`).join('; ')}`);
     setSel(new Set());
     load();

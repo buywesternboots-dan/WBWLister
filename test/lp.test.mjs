@@ -378,7 +378,8 @@ describe('List Perfectly upload access', () => {
     const fn = read('lib/wbw.js');
     const body = fn.slice(fn.indexOf('export async function importLp'), fn.indexOf('export async function finishLp'));
     assert.equal(body.includes('importPhoto'), false);
-    assert.match(body, /backfillPhotos/);
+    assert.match(body, /source HTTPS URLs/);
+    assert.equal(body.includes('backfillPhotos'), false);
     assert.match(read('app/screen.js'), /Import List Perfectly CSV/);
     assert.match(read('app/screen.js'), /sold or removed/);
     assert.match(read('app/screen.js'), /not cowboy boots/);

@@ -1,4 +1,4 @@
-import { test, mock, afterEach } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { importPhoto } from '../lib/wbw.js';
@@ -12,43 +12,35 @@ const jpegResponse = (status = 200) => ({
   headers: { get: () => 'image/jpeg' },
   blob: async () => new Blob([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])]),
 });
-const QUOTA = 'Vercel Blob: Storage quota exceeded for Hobby plan (1GB maximum)';
 const src = 'https://cdn.shopify.com/s/files/boot.jpg';
 
-test('a Blob quota error keeps the source photo url and does not fail the photo', async () => {
-  globalThis.fetch = async () => jpegResponse();
-  const put = mock.fn(async () => { throw new Error(QUOTA); });
-  assert.equal(await importPhoto(src, 2, put), src);
-  assert.equal(put.mock.calls.length, 1);
+test('an https source photo url is kept and nothing is uploaded', async () => {
+  let fetched = false;
+  globalThis.fetch = async () => { fetched = true; return jpegResponse(); };
+  assert.equal(await importPhoto(src, 1), src);
+  assert.equal(fetched, false);
 });
 
-test('any Blob put error keeps the source photo url', async () => {
-  globalThis.fetch = async () => jpegResponse();
-  const put = mock.fn(async () => { throw new Error('socket hang up'); });
-  assert.equal(await importPhoto(src, 1, put), src);
+test('a photo url that is not https is rejected', async () => {
+  await assert.rejects(importPhoto('http://cdn.shopify.com/s/files/boot.jpg', 2), /Photo 2 didn't import \(https required\)/);
+  await assert.rejects(importPhoto('https://user:pass@cdn.shopify.com/a.jpg', 3), /https required/);
+  await assert.rejects(importPhoto('not a url', 4), /bad url/);
 });
 
-test('a downloaded photo that Blob accepts is stored at the Blob url', async () => {
-  globalThis.fetch = async () => jpegResponse();
-  const blob = 'https://abc.public.blob.vercel-storage.com/photos/x.jpg';
-  const put = mock.fn(async () => ({ url: blob }));
-  assert.equal(await importPhoto(src, 1, put), blob);
-  assert.equal(put.mock.calls[0].arguments[2].access, 'public');
+test('a private photo url is rejected and not fetched', async () => {
+  let fetched = false;
+  globalThis.fetch = async () => { fetched = true; return jpegResponse(); };
+  await assert.rejects(importPhoto('https://127.0.0.1/a.jpg', 1), /Photo 1 didn't import/);
+  await assert.rejects(importPhoto('https://169.254.169.254/latest', 2), /Photo 2 didn't import/);
+  assert.equal(fetched, false);
 });
 
-test('a photo that does not download still fails the item', async () => {
-  globalThis.fetch = async () => jpegResponse(404);
-  const put = mock.fn(async () => ({ url: 'https://blob.example/x.jpg' }));
-  await assert.rejects(importPhoto(src, 4, put), /Photo 4 didn't import \(HTTP 404\)/);
-  assert.equal(put.mock.calls.length, 0);
-});
-
-test('a photo already in Blob is not uploaded again', async () => {
-  let called = false;
-  globalThis.fetch = async () => { called = true; };
+test('an existing https photo url is passed through without upload', async () => {
+  let fetched = false;
+  globalThis.fetch = async () => { fetched = true; };
   const blob = 'https://abc.public.blob.vercel-storage.com/photos/old.jpg';
-  assert.equal(await importPhoto(blob, 1, async () => { throw new Error(QUOTA); }), blob);
-  assert.equal(called, false);
+  assert.equal(await importPhoto(blob, 1), blob);
+  assert.equal(fetched, false);
 });
 
 test('private and loopback addresses are blocked', () => {

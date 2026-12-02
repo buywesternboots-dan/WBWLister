@@ -127,7 +127,9 @@ test('photo hosts are checked by hostname, and private addresses are not fetched
   assert.equal(imageType('image/avif'), 'image/avif');
   await assert.rejects(() => safeFetch('http://192.0.2.1/', { timeout: 50, resolve: async () => ['192.0.2.1'] }), /timed out/);
   assert.match(read('lib/wbw.js'), /resolvePublic\(u\.hostname\)/);
-  assert.match(read('lib/wbw.js'), /catch \{ return src; \}/);
+  assert.match(read('lib/wbw.js'), /https required/);
+  assert.equal(read('lib/wbw.js').includes('@vercel/blob'), false);
+  assert.equal(read('lib/wbw.js').includes('catch { return src; }'), false);
   assert.match(read('lib/sites.js'), /safeFetch\(url\)/);
   const img = read('app/img/[id]/[n]/[name]/route.js');
   assert.match(img, /readSourcePhoto\(src\)/);
