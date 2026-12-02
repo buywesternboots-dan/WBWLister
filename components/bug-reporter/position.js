@@ -1,6 +1,17 @@
 // Floating button geometry. Pure so a phone and a desktop window share one clamp/snap rule.
 export const BUTTON = 48;
 export const DRAG_THRESHOLD = 8;
+export const MARK = 20;
+export const MARK_GAP = 4;
+
+// The boot mark is centered on the button, one gap above its top edge.
+// A drag that shifts the button shifts the mark by the same amount.
+export function markPosition(pos, size = BUTTON) {
+  return {
+    x: pos.x + (size - MARK) / 2,
+    y: pos.y - MARK - MARK_GAP,
+  };
+}
 
 export function safeBox({ vw, vh, size = BUTTON, inset = {} }) {
   const left = Math.max(0, Number(inset.left) || 0);

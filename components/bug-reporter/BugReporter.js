@@ -1,11 +1,19 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { captureViewport, compressCanvas } from './capture';
-import { BUTTON, clampPosition, movedPastThreshold, parseStoredPosition, placePosition, snapPosition } from './position';
+import { BUTTON, MARK, clampPosition, markPosition, movedPastThreshold, parseStoredPosition, placePosition, snapPosition } from './position';
 import { redactPageUrl } from '../../lib/report-url';
 
 const ENDPOINT = '/api/bug-reports';
 const STORAGE_KEY = 'bug-reporter-position';
+const YEAR_MAKER = 'Dan Acro Year Maker';
+const YEAR_MARK_CSS = `[data-year-maker]{opacity:0.35;transition:opacity .16s ease;display:block}
+[data-year-maker] svg{display:block}
+[data-year-maker]:hover,[data-year-maker][data-show-tip]{opacity:1}
+[data-year-maker] [role="tooltip"]{position:absolute;bottom:calc(100% + 6px);padding:3px 7px;border-radius:4px;background:#2a2118;color:#fff;font:600 11px/1.3 system-ui,sans-serif;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .16s ease}
+[data-year-maker][data-side="right"] [role="tooltip"]{right:0}
+[data-year-maker][data-side="left"] [role="tooltip"]{left:0}
+[data-year-maker]:hover [role="tooltip"],[data-year-maker][data-show-tip] [role="tooltip"]{opacity:1}`;
 const INK = '#FF0000';
 const PRIORITIES = [
   ['High', '#dc2626'],
@@ -60,7 +68,10 @@ export default function BugReporter({ endpoint = ENDPOINT, storageKey = STORAGE_
   const loadedShot = useRef('');
   const rootRef = useRef(null);
   const [ink, setInk] = useState(0);
+  const [showTip, setShowTip] = useState(false);
   const attempt = useRef(0);
+  const tipTimer = useRef(null);
+  const tipHeld = useRef(false);
 
   const setPhaseBoth = next => { phaseRef.current = next; setPhase(next); };
 
@@ -360,7 +371,36 @@ export default function BugReporter({ endpoint = ENDPOINT, storageKey = STORAGE_
     return () => { for (const el of changed) el.removeAttribute('inert'); };
   }, [phase]);
 
-  useEffect(() => () => { wantMic.current = false; try { recRef.current?.abort(); } catch { /* ignore */ } }, []);
+  useEffect(() => () => { wantMic.current = false; clearTimeout(tipTimer.current); try { recRef.current?.abort(); } catch { /* ignore */ } }, []);
+
+  function clearTipTimer() {
+    clearTimeout(tipTimer.current);
+    tipTimer.current = null;
+  }
+  // The mark is not a control. A tap or long-press may reveal the label; it never navigates or opens a report.
+  function onMarkPointerDown(e) {
+    e.stopPropagation();
+    if (e.pointerType !== 'touch') return;
+    e.preventDefault();
+    tipHeld.current = false;
+    clearTipTimer();
+    tipTimer.current = setTimeout(() => { tipHeld.current = true; setShowTip(true); }, 450);
+  }
+  function onMarkPointerUp(e) {
+    e.stopPropagation();
+    if (e.pointerType !== 'touch') return;
+    clearTipTimer();
+    if (!tipHeld.current) setShowTip(v => !v);
+  }
+  function onMarkPointerCancel() { clearTipTimer(); }
+  function onMarkClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  function onMarkContextMenu(e) {
+    e.preventDefault();
+    setShowTip(true);
+  }
 
   const btn = {
     width: BUTTON, height: BUTTON, minWidth: BUTTON, minHeight: BUTTON, padding: 0, border: 0, borderRadius: 999,
@@ -370,12 +410,16 @@ export default function BugReporter({ endpoint = ENDPOINT, storageKey = STORAGE_
   const openUi = phase === 'draw' || phase === 'priority';
 
   return <div ref={rootRef} data-bug-reporter="" data-html2canvas-ignore="true" style={{ position: 'fixed', width: 0, height: 0, overflow: 'visible', zIndex: 2147483000, pointerEvents: 'none' }}>
-    {pos && phase !== 'draw' && phase !== 'priority' && <button
-      type="button" aria-label="Report a bug" disabled={phase === 'capturing'}
-      style={{ ...btn, left: pos.x, top: pos.y, pointerEvents: 'auto' }}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
-      onClick={e => { if (skipClick.current) { skipClick.current = false; e.preventDefault(); return; } open(); }}
-    >{phase === 'capturing' ? '…' : 'Bug'}</button>}
+    <style>{YEAR_MARK_CSS}</style>
+    {pos && phase !== 'draw' && phase !== 'priority' && <>
+      <YearMark pos={pos} showTip={showTip} onPointerDown={onMarkPointerDown} onPointerUp={onMarkPointerUp} onPointerCancel={onMarkPointerCancel} onClick={onMarkClick} onContextMenu={onMarkContextMenu} />
+      <button
+        type="button" aria-label="Report a bug" disabled={phase === 'capturing'}
+        style={{ ...btn, left: pos.x, top: pos.y, pointerEvents: 'auto' }}
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+        onClick={e => { if (skipClick.current) { skipClick.current = false; e.preventDefault(); return; } open(); }}
+      >{phase === 'capturing' ? '…' : 'Bug'}</button>
+    </>}
     {openUi && frame && <div role="dialog" aria-modal="true" aria-label="Report a bug" style={{
       position: 'fixed', top: frame.top, left: frame.left, width: frame.width, height: frame.height, pointerEvents: 'auto',
       background: '#0b1220', color: '#e5e7eb', display: 'flex', flexDirection: 'column', zIndex: 2147483001,
@@ -415,6 +459,19 @@ export default function BugReporter({ endpoint = ENDPOINT, storageKey = STORAGE_
     </div>}
     {toast && <div role="status" style={{ position: 'fixed', left: 16, right: 16, bottom: 'max(16px, env(safe-area-inset-bottom))', pointerEvents: 'none', background: '#1f6f6b', color: '#fff', textAlign: 'center', padding: '12px 16px', borderRadius: 10, font: '16px system-ui, sans-serif', zIndex: 2147483002 }}>{toast}</div>}
   </div>;
+}
+
+function YearMark({ pos, showTip, onPointerDown, onPointerUp, onPointerCancel, onClick, onContextMenu }) {
+  const at = markPosition(pos);
+  return <span data-year-maker="" data-side={pos.side === 'left' ? 'left' : 'right'} data-show-tip={showTip ? '' : undefined}
+    title={YEAR_MAKER} role="img" aria-label={YEAR_MAKER} aria-describedby="dan-acro-year-maker"
+    style={{ position: 'fixed', left: at.x, top: at.y, width: MARK, height: MARK, zIndex: 2147483000, pointerEvents: 'auto', color: '#6b4423', cursor: 'default', userSelect: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none', touchAction: 'manipulation' }}
+    onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onClick={onClick} onContextMenu={onContextMenu}>
+    <svg width={MARK} height={MARK} viewBox="6.4 1 17.2 19.2" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M8 3.6C8.7 1.7 12.4 1.4 13.6 3.2L14 5.2 14.5 9C16.8 9.3 20 10.2 22.6 12.2L23 12.8 20.4 13.7 16.2 14.2C15.2 14.4 14.8 15 14.4 16.2L13.8 19.4 8.8 19.8 8.4 16.4 6.8 14.8 7 5.6C7 4.6 7.4 4 8 3.6Z" />
+    </svg>
+    <span id="dan-acro-year-maker" role="tooltip">{YEAR_MAKER}</span>
+  </span>;
 }
 
 function Tool({ children, onClick, disabled, bg = '#374151' }) {
