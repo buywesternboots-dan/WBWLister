@@ -31,7 +31,8 @@ const db = {
   amcasoWbwOneClick: wbw.amcasoWbwOneClick,
 };
 
-// GET ?status= → that seller's items. POST one listing. PATCH bulk actions.
+// GET ?status= → that seller's items. Optional ?sized_for= all|men|women|kids|unset
+// filters that list and adds a count per option. POST one listing. PATCH bulk actions.
 // Seller scope is enforced in itemsApi from the signed session, not from the Bearer header alone.
 export const GET = req => itemsResponse(req, db);
 export const POST = req => itemsResponse(req, db);
