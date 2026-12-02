@@ -1,5 +1,6 @@
-import { test, mock, afterEach } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { allowedPhotoUrl, photoStoreOrigin, unsyncedPhotoLikePatterns } from '../lib/net.js';
 import { put, putToPhotoStore } from '../lib/photo-store.js';
 import { importPhoto } from '../lib/wbw.js';
@@ -37,10 +38,8 @@ test('put uses the photo store when PHOTO_STORE_URL and PHOTO_STORE_TOKEN are se
     calls.push({ url, method: opt.method, headers: opt.headers, body: Buffer.from(opt.body) });
     return { ok: true, json: async () => ({ url: `${STORE.PHOTO_STORE_URL}/photos/a.jpg` }) };
   };
-  const blob = mock.fn(async () => ({ url: 'https://blob.example/nope.jpg' }));
-  const out = await put('photos/a.jpg', Buffer.from('hi'), { access: 'public', contentType: 'image/jpeg' }, STORE, blob);
+  const out = await put('photos/a.jpg', Buffer.from('hi'), { access: 'public', contentType: 'image/jpeg' }, STORE);
   assert.equal(out.url, 'https://studiolimitlessgrunt2.tail738951.ts.net:10000/photos/a.jpg');
-  assert.equal(blob.mock.calls.length, 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://studiolimitlessgrunt2.tail738951.ts.net:10000/photos/a.jpg');
   assert.equal(calls[0].method, 'PUT');
@@ -49,46 +48,40 @@ test('put uses the photo store when PHOTO_STORE_URL and PHOTO_STORE_TOKEN are se
   assert.deepEqual(calls[0].body, Buffer.from('hi'));
 });
 
-test('put falls back to Vercel Blob when the photo store env is not set', async () => {
+test('put does not fall back to Vercel Blob when the photo store env is not set', async () => {
   let fetched = false;
   globalThis.fetch = async () => { fetched = true; throw new Error('should not fetch'); };
-  const blob = mock.fn(async () => ({ url: 'https://abc.public.blob.vercel-storage.com/photos/a.jpg' }));
-  const out = await put('photos/a.jpg', Buffer.from('hi'), { access: 'public', contentType: 'image/jpeg' }, {}, blob);
-  assert.equal(out.url, 'https://abc.public.blob.vercel-storage.com/photos/a.jpg');
-  assert.equal(blob.mock.calls.length, 1);
+  await assert.rejects(put('photos/a.jpg', Buffer.from('hi'), { access: 'public', contentType: 'image/jpeg' }, {}), /Photo store is not configured/);
   assert.equal(fetched, false);
 });
 
-test('a photo-store put error is thrown so importPhoto can keep the source URL', async () => {
+test('a photo-store put error is thrown and import keeps the source URL', async () => {
   globalThis.fetch = async () => ({ ok: false, status: 507, json: async () => ({}) });
   await assert.rejects(putToPhotoStore('photos/a.jpg', Buffer.from('hi'), { contentType: 'image/jpeg' }, STORE), /Photo store HTTP 507/);
   const src = 'https://cdn.shopify.com/s/files/boot.jpg';
-  globalThis.fetch = async url => {
-    if (String(url).includes('shopify')) {
-      return {
-        ok: true, status: 200,
-        headers: { get: () => 'image/jpeg' },
-        blob: async () => new Blob([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])]),
-      };
-    }
-    return { ok: false, status: 503, json: async () => ({}) };
-  };
-  const putFn = (path, body, opt) => put(path, body, opt, STORE);
-  assert.equal(await importPhoto(src, 2, putFn), src);
+  let fetched = false;
+  globalThis.fetch = async () => { fetched = true; throw new Error('should not fetch'); };
+  assert.equal(await importPhoto(src, 2), src);
+  assert.equal(fetched, false);
 });
 
-test('a photo already on the photo store is not uploaded again', async () => {
+test('listing and intake code does not upload user photos with Vercel Blob', () => {
+  const files = [
+    'lib/photo-store.js', 'lib/wbw.js', 'lib/wbw-api.js', 'lib/public-intake-store.js', 'lib/lp.js',
+    'lib/amcaso-wbw.js', 'lib/amcaso-wbw-oneclick.js', 'lib/amcaso-wbw-run.js',
+    'extension/background.js', 'extension/import-job.mjs', 'package.json',
+  ];
+  for (const file of files) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.equal(src.includes('@vercel/blob'), false, file);
+    assert.equal(src.includes('blobPut'), false, file);
+  }
+});
+
+test('a photo already on the photo store is passed through and not uploaded', async () => {
   let called = false;
   globalThis.fetch = async () => { called = true; };
   const url = 'https://studiolimitlessgrunt2.tail738951.ts.net:10000/photos/old.jpg';
-  const prev = { PHOTO_STORE_URL: process.env.PHOTO_STORE_URL, PHOTO_STORE_TOKEN: process.env.PHOTO_STORE_TOKEN };
-  process.env.PHOTO_STORE_URL = STORE.PHOTO_STORE_URL;
-  process.env.PHOTO_STORE_TOKEN = STORE.PHOTO_STORE_TOKEN;
-  try {
-    assert.equal(await importPhoto(url, 1, async () => { throw new Error('nope'); }), url);
-    assert.equal(called, false);
-  } finally {
-    if (prev.PHOTO_STORE_URL == null) delete process.env.PHOTO_STORE_URL; else process.env.PHOTO_STORE_URL = prev.PHOTO_STORE_URL;
-    if (prev.PHOTO_STORE_TOKEN == null) delete process.env.PHOTO_STORE_TOKEN; else process.env.PHOTO_STORE_TOKEN = prev.PHOTO_STORE_TOKEN;
-  }
+  assert.equal(await importPhoto(url, 1), url);
+  assert.equal(called, false);
 });

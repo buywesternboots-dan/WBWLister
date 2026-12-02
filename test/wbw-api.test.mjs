@@ -251,6 +251,8 @@ test('field mapping keeps measurements, photo order, alts, and limits, and drops
   assert.equal(listing.item_type, 'boots');
   assert.equal(listing.custom_made, undefined);
   assert.deepEqual(listing.photo_urls, ['https://photos.example.com/b.jpg', 'https://photos.example.com/c.jpg']);
+  const source = 'https://cdn.shopify.com/s/files/boot.jpg';
+  assert.deepEqual(mapListing(boot({ photos: [source] })).listing.photo_urls, [source]);
   assert.deepEqual(listing.photo_alts, ['Alt 2', 'Alt 4']);
   const cappedText = mapListing(boot({ description: 'D'.repeat(5100), photos: ['https://photos.example.com/a.jpg'] })).listing;
   assert.equal(cappedText.description.length, 5000);

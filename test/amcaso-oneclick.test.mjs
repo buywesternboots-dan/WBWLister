@@ -149,3 +149,27 @@ test('the AMCASO WBW action is admin-only and goes to the one-click runner', asy
   assert.equal(denied.status, 403);
   assert.equal(calls.length, 1);
 });
+
+test('one click without a photo store keeps the source urls and reports the edited copies', async () => {
+  const s = store();
+  const item = pair();
+  const out = await oneClickPair(item, seller, { readPhoto: s.readPhoto, now: '2026-11-17T13:00:00.000Z' });
+  assert.equal(out.status, 'applied');
+  assert.equal(s.putFn.puts, 0);
+  assert.deepEqual(out.photos, item.photos);
+  assert.equal(out.asmowbw.hosted, false);
+  assert.deepEqual(out.asmowbw.original_photos, item.photos);
+  assert.equal(out.summary.needs_hosting.length, 3);
+  for (const need of out.summary.needs_hosting) {
+    assert.equal(need.source_url, item.photos[need.n - 1]);
+    assert.ok(need.bytes > 0);
+    assert.match(need.filename, /lucchese-0123/);
+    assert.match(need.note, /Not stored/);
+  }
+  const live = { ...item, photos: out.photos, asmowbw: out.asmowbw };
+  assert.ok(appliedAmcaso(live));
+  const again = await oneClickPair(live, seller, { readPhoto: s.readPhoto });
+  assert.equal(again.status, 'up-to-date');
+  assert.equal(again.summary.needs_hosting.length, 3);
+  assert.equal(s.putFn.puts, 0);
+});

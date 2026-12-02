@@ -2,7 +2,7 @@ import { getIntakePhoto } from '../../../../lib/public-intake-store';
 
 export const dynamic = 'force-dynamic';
 
-// Public profile photo stored in the database when Blob is not configured.
+// Public profile photo stored in the database. Not a listing photo and not on Vercel Blob.
 export async function GET(_req, { params }) {
   const { id } = await params;
   const photo = await getIntakePhoto(id);

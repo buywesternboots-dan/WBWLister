@@ -311,6 +311,32 @@ test('runListing calls amcasoWBW, stores derivatives, and never patches listing 
   for (const path of Object.keys(stored)) assert.equal(path.startsWith('asmowbw/'), true);
 });
 
+test('runListing without a photo store keeps going and reports the edited files', async () => {
+  const input = listingInput(lucchese(), seller);
+  const jpeg = Buffer.from('ffd8ff', 'hex');
+  const result = await runListing(input, {
+    now: '2026-11-16T16:00:00.000Z',
+    readPhoto: async () => jpeg,
+    run: async payload => {
+      const listing = fakeResult(payload);
+      return {
+        ok: true,
+        result: listing,
+        files: listing.images.flatMap(im => ([
+          { path: im.jpeg, content_type: 'image/jpeg', base64: jpeg.toString('base64') },
+          { path: im.webp, content_type: 'image/webp', base64: Buffer.from('RIFF....WEBP').toString('base64') },
+        ])),
+      };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.record.images[0].jpeg_url ?? null, null);
+  assert.equal(result.record.hosted, false);
+  assert.equal(result.summary.needs_hosting.length, 4);
+  assert.ok(result.summary.needs_hosting.every(f => f.bytes > 0 && /Not stored/.test(f.note)));
+  assert.deepEqual(input.photos, PHOTOS);
+});
+
 test('attachMedia skips blocked hosts and still returns a slot for naming', async () => {
   const input = listingInput(lucchese({
     photos: ['https://i.ebayimg.com/images/g/xx/s-l1600.jpg', PHOTOS[0]],
