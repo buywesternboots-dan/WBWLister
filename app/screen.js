@@ -125,8 +125,11 @@ export default function Screen({ admin = false }) {
   const [intakeOpen, setIntakeOpen] = useState(false);
   const [intakeBusy, setIntakeBusy] = useState(false);
   const [packets, setPackets] = useState([]);
+  const [focusId, setFocusId] = useState(null);
+  const retryWbw = useRef(() => {});
 
   const current = sellers.find(s => s.seller === who), hasDetails = !!current?.name;
+  const unpostedCount = Number(current?.unposted) || 0;
   const setRun = patch => setRunState(r => ({ ...r, ...patch }));
   const loadSellers = () => api('GET', null, '', '/api/sellers').then(setSellers).catch(e => setErr(e.message));
   const loadPackets = () => admin ? api('GET', null, '', '/api/intake-submissions').then(setPackets).catch(e => setErr(e.message)) : Promise.resolve();
@@ -178,6 +181,10 @@ export default function Screen({ admin = false }) {
     if (!sizedCounts) return;
     if ((sizedFor === 'kids' && !sizedCounts.kids) || (sizedFor === 'unset' && !sizedCounts.unset)) chooseSized('all');
   }, [sizedCounts, sizedFor]);
+  useEffect(() => {
+    if (!focusId) return;
+    document.querySelector(`[data-item-id="${focusId}"]`)?.scrollIntoView({ block: 'center' });
+  }, [focusId, items, tab, q, type, filter, sizedFor]);
   useEffect(() => { setLink(current?.website || current?.fb_profile || ''); }, [current?.website, current?.fb_profile]);
   useEffect(() => { if (!admin && current?.name && current.intake && !current.intake.done) setIntakeOpen(true); }, [admin, current?.name, current?.intake?.done]);
   // Facebook/Depop imports run in the extension (extension/bridge.js); it reports progress back here.
@@ -232,6 +239,19 @@ export default function Screen({ admin = false }) {
       .catch(e => setErr(e.message));
   };
   const scan = async () => { for (const id of sel) await api('POST', { id }, '', '/api/idcheck').catch(e => setErr(e.message)); load(); };
+  const showItem = row => {
+    if (row?.id == null) return;
+    setType('');
+    setFilter({});
+    setQ('');
+    setFocusId(String(row.id));
+    if (sizedFor !== 'all') chooseSized('all');
+    if (row.itemStatus && TABS[row.itemStatus]) setTab(row.itemStatus);
+  };
+  const dismissOne = id => {
+    setErr('');
+    api('PATCH', { ids: [id], action: 'wbw-dismiss' }).then(() => { load(); loadSellers(); }).catch(e => setErr(e.message));
+  };
   const exportCsv = async () => {
     const picked = items.filter(i => sel.has(i.id)), rows = picked.filter(i => !needsCheck(i));
     if (!rows.length) return setErr(picked.length ? 'Nothing selected has the seller\'s approval yet.' : 'Select an approved item first.');
@@ -386,7 +406,7 @@ export default function Screen({ admin = false }) {
   const live = tab === 'review' || tab === 'published';
   const shown = items.filter(i => searchMatch(i, q) && (!type || i.boot === type)).sort(byNewest);
   const unchecked = shown.filter(needsCheck).length;
-  const groups = tab === 'review' ? Object.entries(GROUPS).map(([k, l]) => [k, l, shown.filter(i => i.boot === k)]) : [[tab, TABS[tab], shown]];
+  const groups = tab === 'review' ? Object.entries(GROUPS).map(([k, l]) => [k, l, shown.filter(i => i.boot === k)]) : [[tab, tab === 'unposted' ? "Didn't post" : TABS[tab], shown]];
   const setForm = f => e => setSellerForm({ ...sellerForm, [f]: e.target.value });
   const setField = f => e => setEdit({ ...edit, [f]: e.target.value });
 
@@ -425,7 +445,7 @@ export default function Screen({ admin = false }) {
       </details>}
       {admin && current?.intake && <p className={current.intake.done ? 'help line' : 'warn line'}>{intakeLabel(current.intake)}</p>}
       {admin && current?.name && <div className="wbw-seller-status-detail" data-wbw-status-detail><WbwStatusBadges status={current.wbw_status} where="detail" /></div>}
-      {admin && current?.name && <WbwApiPanel seller={current} selected={[...sel]} api={api} onSaved={() => { load(); loadSellers(); }} />}
+      {admin && current?.name && <WbwApiPanel seller={current} selected={[...sel]} items={items} api={api} onSaved={() => { load(); loadSellers(); }} onShowItem={showItem} onRetryReady={fn => { retryWbw.current = fn; }} />}
       {admin && <IntakeSubmissions rows={packets} onChange={() => { loadPackets(); loadSellers(); }} busy={intakeBusy} setBusy={setIntakeBusy} setErr={setErr} />}
       {intakeOpen && current?.name && <IntakeForm seller={current} admin={admin} busy={intakeBusy} error={err} onSave={saveIntake} onClose={() => setIntakeOpen(false)} />}
       {!ext && isExtensionShop(link) && <details className="help-fold"><summary>Facebook and Depop need the Chrome extension</summary><p className="help">The extension uses the sign-in already in this browser:
@@ -473,7 +493,8 @@ export default function Screen({ admin = false }) {
         </details>}
       </div>}
 
-      <nav>{Object.entries(TABS).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</nav>
+      <nav>{Object.entries(TABS).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+        {admin && <button type="button" data-unposted-tab className={tab === 'unposted' ? 'on' : ''} onClick={() => setTab('unposted')}>Didn't post <span className="badge" data-unposted-count>{unpostedCount}</span></button>}</nav>
       {who && shown.length > 0 && <p className={unchecked ? 'warn' : ''}>{unchecked ? `${unchecked} of ${shown.length} still need ${admin ? "the seller's" : 'your'} check.` : `All ${shown.length} here are approved.`}</p>}
       {err && <p className="err">{err}</p>}
 
@@ -508,7 +529,7 @@ export default function Screen({ admin = false }) {
           {live && <button onClick={() => bulk({ action: 'remove' })}>Remove</button>}
           {tab === 'pending' && <button className="primary" onClick={() => bulk({ action: 'sold' })}>Mark sold</button>}
           {tab === 'pending' && <button onClick={() => bulk({ action: 'restore' })}>Still for sale</button>}
-          {!live && tab !== 'pending' && <button onClick={() => bulk({ action: 'restore' })}>Restore</button>}
+          {!live && tab !== 'pending' && tab !== 'unposted' && <button onClick={() => bulk({ action: 'restore' })}>Restore</button>}
           {admin && <button onClick={scan}>Scan photos for ID info</button>}
           {admin && <button onClick={() => { const to = prompt('Move the selected items to which seller?'); if (to) bulk({ action: 'move', to }); }}>Move to seller…</button>}
           {admin && <button type="button" data-amcaso disabled={run?.busy} onClick={() => runAmcaso([...sel])}>AMCASO WBW</button>}
@@ -517,7 +538,7 @@ export default function Screen({ admin = false }) {
         </>}
       </div>}
 
-      {who && shown.length === 0 && <p className="empty">{q || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
+      {who && shown.length === 0 && <p className="empty">{q || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : tab === 'unposted' ? "Nothing didn't post." : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
 
       {groups.filter(([, , list]) => list.length).map(([k, l, list]) => {
         const f = FILTERS[filter[k]], visible = f ? list.filter(f[1]) : list;
@@ -532,7 +553,7 @@ export default function Screen({ admin = false }) {
             const proposal = asObj(i.opt_proposal);
             const maker = proposal?.maker;
             const styleHit = proposal?.style_sample?.status === 'candidate' && proposal.style_sample.matches?.length === 1 ? proposal.style_sample.matches[0] : null;
-            return <div key={i.id} className="item">
+            return <div key={i.id} className={`item${String(focusId) === String(i.id) ? ' flash' : ''}`} data-item-id={i.id}>
             <input type="checkbox" checked={sel.has(i.id)} onChange={() => toggle(i.id)} />
             <div className="pics">
               {i.photos?.[0] ? <img src={i.photos[0]} alt="" loading="lazy" /> : <div className="noimg" />}
@@ -540,6 +561,7 @@ export default function Screen({ admin = false }) {
               {(i.photos || []).slice(1, 8).map((src, n) => <img key={n} src={src} alt="" loading="lazy" />)}
             </div>
             {edit?.id === i.id ? <div className="form">
+              <small className="item-id" data-item-id-label>#{i.id}</small>
               {FIELDS.map(f => <label key={f} className={unverified(i).includes(f) ? 'guess' : flagged(i).includes(f) ? 'miss' : ''}>
                 <span>{LABELS[f]}{unverified(i).includes(f) && ' — auto-filled, verify'}
                   {PRESETS[f]?.map(p => <button key={p} type="button" className="preset" onClick={() => setEdit({ ...edit, [f]: p })}>{p}</button>)}</span>
@@ -555,6 +577,12 @@ export default function Screen({ admin = false }) {
               {!admin && i.approved_at && <small className="warn">Saving changes takes it off the exported list until you approve it again.</small>}
             </div> : <div className="info" onClick={() => setEdit(i)}>
               <strong>{i.title || 'Untitled'}</strong>
+              <small className="item-id" data-item-id-label>#{i.id}</small>
+              {tab === 'unposted' && <small data-unposted-reason>{i.wbw_publication_error || (i.wbw_needs_review ? 'needs review' : 'Did not post')}{i.wbw_status ? ` · ${i.wbw_status}` : ''}{(i.wbw_attempted_at || i.wbw_confirmed_at) ? ` · ${String(i.wbw_attempted_at || i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}</small>}
+              {tab === 'unposted' && admin && <span onClick={e => e.stopPropagation()}>
+                <button type="button" data-unposted-retry onClick={() => retryWbw.current(i.id)}>Retry</button>
+                <button type="button" data-unposted-dismiss onClick={() => dismissOne(i.id)}>Mark OK</button>
+              </span>}
               {i.asmowbw?.media === 'asmowbw' && <small data-amcaso-applied>AMCASO WBW applied{i.asmowbw.applied_at ? ` ${String(i.asmowbw.applied_at).slice(0, 10)}` : ''}{i.asmowbw.warnings?.length ? ` · ${i.asmowbw.warnings.length} photo warning(s)` : ''}</small>}
               {admin && <span className="amcaso-row" onClick={e => e.stopPropagation()}>
                 <button type="button" data-amcaso-one disabled={run?.busy} onClick={() => runAmcaso([i.id])}>AMCASO WBW</button>
@@ -640,7 +668,7 @@ h2{font-size:16px;margin:16px 0 8px;color:#4a3d31;display:flex;flex-wrap:wrap;ga
 .compare{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .optimized{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
 .brand-details{font-size:14px;color:#2b2118;background:#f4efe8;border-radius:6px;padding:6px 8px}
-@media(max-width:640px){.compare,.optimized{grid-template-columns:1fr}.pics{width:100%}.who,.site,.tools{align-items:stretch}.who select,.who button,.site input,.site button,.tools input,.tools select{width:100%}.sized{width:100%}.sized span{flex:1 0 100%}.sized button{flex:1 1 calc(50% - 6px);min-height:44px}}
+@media(max-width:640px){.compare,.optimized{grid-template-columns:1fr}.pics{width:100%}.who,.site,.tools{align-items:stretch}.who select,.who button,.site input,.site button,.tools input,.tools select{width:100%}.sized{width:100%}.sized span{flex:1 0 100%}.sized button{flex:1 1 calc(50% - 6px);min-height:44px}.wbw-api li,.wbw-api .result-jump,.wbw-api li button{width:100%;min-height:44px}.item .info > span button,nav button{min-height:44px}}
 .item img,.noimg{width:72px;height:72px;object-fit:cover;border-radius:6px;background:#eee;flex-shrink:0}
 .pics{display:flex;flex-wrap:wrap;gap:4px;width:152px;align-items:center}.pics img,.pics .noimg{width:72px;height:72px}.photocount{flex:1 0 100%;font-size:13px;color:#4a3d31}
 .info{display:flex;flex-direction:column;gap:4px;cursor:pointer;flex:1;min-width:0}.info small{color:#4a3d31}
@@ -656,7 +684,13 @@ dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6p
 .wbw-seller-status li{display:inline-flex;align-items:center;gap:6px;font-size:12px;background:#f4efe8;border:1px solid #e6dfd6;border-radius:999px;padding:2px 8px;color:#2b2118}
 .wbw-seller-status .pending{color:#4a3d31}
 .wbw-seller-status-detail{margin:0 0 8px}
-.wbw-api p{margin:0;font-size:14px}.wbw-api .hint{color:#4a3d31}.wbw-api ul{margin:6px 0 0;padding-left:18px;font-size:14px}
+.item-id{font-size:12px;color:#8a7a6a}
+.item.flash{background:#e7f3f2;outline:2px solid #1f6f6b}
+.badge{display:inline-block;min-width:1.1em;margin-left:6px;padding:0 6px;border-radius:999px;background:#a3261b;color:#fff;font-size:12px;line-height:1.5}
+nav button.on .badge{background:#fff;color:#1f6f6b}
+.wbw-api p{margin:0;font-size:14px}.wbw-api .hint{color:#4a3d31}.wbw-api ul{margin:6px 0 0;padding:0;list-style:none;font-size:14px}
+.wbw-api li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.wbw-api .result-jump{flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:8px 0;cursor:pointer;word-break:break-word}
 .packet{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid #e6dfd6}
 .packet img{width:48px;height:48px;object-fit:cover;border-radius:6px;background:#eee;flex-shrink:0}
 .packet > div{flex:1;display:flex;flex-direction:column;gap:4px;min-width:0}

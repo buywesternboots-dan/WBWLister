@@ -19,6 +19,7 @@ const db = {
   lowerPrice: wbw.lowerPrice,
   approveItems: wbw.approveItems,
   setStatus: wbw.setStatus,
+  dismissUnposted: wbw.dismissUnposted,
   proposeOptimization: wbw.proposeOptimization,
   backfillOptimization: wbw.backfillOptimization,
   reparseSizes: wbw.reparseSizes,
