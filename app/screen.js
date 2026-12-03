@@ -1,7 +1,8 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
-import { CHOICES, displayWidth, searchMatch } from '../lib/vocab';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CHOICES, displayWidth } from '../lib/vocab';
 import { needsCheck, REQUIRED } from '../lib/publish';
+import { chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, SEARCH_DEBOUNCE_MS } from '../lib/inventory-view';
 import { exportReadiness } from '../lib/readiness';
 import OptimizePanel from '../components/optimize-panel';
 import { packCsvChunks } from '../lib/csv';
@@ -28,7 +29,6 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const withRetry = async (fn, n = 1) => { try { return await fn(); } catch (e) { if (n >= 3) throw e; await wait(n * 1000); return withRetry(fn, n + 1); } };
 
 const TABS = { review: 'Newly imported', published: 'Exported', pending: 'Pending sold', sold: 'Sold', removed: 'Removed', archived: 'Archived' };
-const GROUPS = { boot: 'Boots', belt: 'Belts', unsure: 'Not sure', other: 'Other' };
 // Item fields: key → label. * = required by WBW.
 const LABELS = { title: 'Listing title*', wbw_price: 'Asking price', price: 'Source price*', brand: 'Brand*', sized_for: 'Sized for*', size: 'Size',
   size_estimated: 'Size estimated', condition: 'Condition*', width: 'Width', material_type: 'Material type', material: 'Material / hide',
@@ -41,17 +41,7 @@ const missing = i => REQUIRED.filter(f => !i[f]);
 const ALERT = ['width']; // not required, but shown red when empty so the seller knows it isn't there
 const flagged = i => [...missing(i), ...ALERT.filter(f => !i[f])];
 const unverified = i => (i.guessed ?? []).filter(f => i[f]);
-const isReady = i => !missing(i).length && !unverified(i).length;
 const PRESETS = { brand: ['Unbranded', 'Custom'], size: ['Estimated'] }; // one-click values for items that genuinely have none
-// Group header quick filters: Ready, To verify, one per missing required field, and the alert fields.
-const FILTERS = { check: ['Needs a check', needsCheck], approved: ['Approved', i => !needsCheck(i)],
-  ready: ['Ready', isReady], idinfo: ['Has ID info', i => i.id_photos?.length > 0], verify: ['To verify', i => unverified(i).length > 0],
-  ...Object.fromEntries(REQUIRED.map(f => [f, [`Missing ${label(f)}`, i => !i[f]]])),
-  ...Object.fromEntries(ALERT.map(f => [f, [`No ${label(f).toLowerCase()}`, i => !i[f]]])),
-  nogroup: ['No group price', i => !!i.missing_group_price],
-  priceflag: ['Price check', i => !!i.price_flag] };
-// Inventory list: newest import first. Filter by item type (boot or belt) from items.boot.
-const byNewest = (a, b) => b.created_at.localeCompare(a.created_at);
 // Advanced seller fields, shown collapsed. Contact, notes, and automatic sync stay in the saved record but are not on the form.
 const SELLER_ADVANCED = [
   ['location', 'Location (city, state)'],
@@ -109,10 +99,12 @@ export default function Screen({ admin = false }) {
   const [edit, setEdit] = useState(null);
   const [adj, setAdj] = useState({ value: '', unit: '%' });
   const [q, setQ] = useState('');
+  const [query, setQuery] = useState(''); // debounced search used for filtering
   const [type, setType] = useState(''); // '' = all, else items.boot value (boot or belt)
   const [sizedFor, setSizedFor] = useState('all'); // all | men | women | kids | unset
-  const [sizedCounts, setSizedCounts] = useState(null);
   const [sizedReady, setSizedReady] = useState(false);
+  const [page, setPage] = useState(1);
+  const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState({}); // group → FILTERS key
   const [link, setLink] = useState(''); // import source for the selected seller
   const [run, setRunState] = useState(null); // import progress: { label, done, total, busy }
@@ -129,31 +121,35 @@ export default function Screen({ admin = false }) {
   const retryWbw = useRef(() => {});
 
   const current = sellers.find(s => s.seller === who), hasDetails = !!current?.name;
-  const unpostedCount = Number(current?.unposted) || 0;
   const setRun = patch => setRunState(r => ({ ...r, ...patch }));
   const loadSellers = () => api('GET', null, '', '/api/sellers').then(setSellers).catch(e => setErr(e.message));
   const loadPackets = () => admin ? api('GET', null, '', '/api/intake-submissions').then(setPackets).catch(e => setErr(e.message)) : Promise.resolve();
-  // A seller's login is always their own items (the server enforces it); an admin picks a seller via ?seller=.
-  // sized_for is applied on the server so the list, the "select all" set, and the option counts match.
+  // One read per seller. Status, sized for, type, search, and chips are applied below.
   const loadGen = useRef(0);
   const load = () => {
-    if (!(seller() || me?.seller)) { setItems([]); setSizedCounts(null); return; }
+    if (!(seller() || me?.seller)) { setItems([]); setLoaded(false); return; }
     const gen = ++loadGen.current;
-    const qs = `?status=${tab}&sized_for=${encodeURIComponent(sizedFor)}`;
-    return api('GET', null, qs).then(body => {
+    return api('GET', null, '?status=all').then(body => {
       if (gen !== loadGen.current) return;
       const list = Array.isArray(body) ? body : (body?.items ?? []);
       setItems(list);
-      setSizedCounts(Array.isArray(body) ? null : (body?.counts ?? null));
-      // Drop ids the filter no longer shows, so Delete / Export / WBW cannot hit a hidden row.
+      setLoaded(true);
       setSel(prev => {
         const ids = new Set(list.map(i => i.id));
         for (const id of prev) if (!ids.has(id)) return new Set([...prev].filter(x => ids.has(x)));
         return prev;
       });
-    }).catch(e => { if (gen === loadGen.current) setErr(e.message); });
+    }).catch(e => { if (gen === loadGen.current) { setErr(e.message); setLoaded(true); } });
   };
   const loadRef = useRef(load); loadRef.current = load;
+  const view = useMemo(() => inventoryView(items, {
+    tab, sizedFor, type, query, chips: filter, page,
+    tabLabel: tab === 'unposted' ? "Didn't post" : (TABS[tab] || tab),
+  }), [items, tab, sizedFor, type, query, filter, page]);
+  const shown = view.shown;
+  const sizedCounts = loaded ? view.presenceCounts : null;
+  const listCounts = loaded ? view.sizedCounts : null;
+  const unpostedCount = loaded && sizedReady ? view.tabCounts.unposted : (Number(current?.unposted) || 0);
   const chooseSized = id => {
     const next = normalizeSizedForParam(id);
     setSizedFor(next);
@@ -172,19 +168,27 @@ export default function Screen({ admin = false }) {
     setSizedFor(normalizeSizedForParam(saved));
     setSizedReady(true);
   }, []);
+  useEffect(() => { loadRef.current(); }, [me?.seller]);
   useEffect(() => {
-    if (!sizedReady) return;
-    setSel(new Set()); setEdit(null); setFilter({}); load();
-  }, [tab, me?.seller, sizedFor, sizedReady]);
+    const t = setTimeout(() => setQuery(q), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [q]);
+  useEffect(() => { setSel(new Set()); setEdit(null); setFilter({}); }, [tab, sizedFor]);
+  useEffect(() => { setPage(1); }, [tab, sizedFor, type, query, filter]);
   // Kids and Unset are not choices when this tab has none. Fall back to All and remember that.
   useEffect(() => {
-    if (!sizedCounts) return;
+    if (!sizedReady || !sizedCounts) return;
     if ((sizedFor === 'kids' && !sizedCounts.kids) || (sizedFor === 'unset' && !sizedCounts.unset)) chooseSized('all');
-  }, [sizedCounts, sizedFor]);
+  }, [sizedCounts, sizedFor, sizedReady]);
+  useEffect(() => {
+    if (!focusId) return;
+    const next = pageForId(view.visibleRows, focusId, PAGE_SIZE);
+    setPage(p => p === next ? p : next);
+  }, [focusId, items, tab, query, type, filter, sizedFor]);
   useEffect(() => {
     if (!focusId) return;
     document.querySelector(`[data-item-id="${focusId}"]`)?.scrollIntoView({ block: 'center' });
-  }, [focusId, items, tab, q, type, filter, sizedFor]);
+  }, [focusId, items, tab, query, type, filter, sizedFor, page]);
   useEffect(() => { setLink(current?.website || current?.fb_profile || ''); }, [current?.website, current?.fb_profile]);
   useEffect(() => { if (!admin && current?.name && current.intake && !current.intake.done) setIntakeOpen(true); }, [admin, current?.name, current?.intake?.done]);
   // Facebook/Depop imports run in the extension (extension/bridge.js); it reports progress back here.
@@ -235,7 +239,7 @@ export default function Screen({ admin = false }) {
   const approve = item => {
     setErr('');
     api('PATCH', { ids: [item.id], action: 'approve', ...(edit?.id === item.id ? Object.fromEntries(FIELDS.map(f => [f, edit[f]])) : {}) })
-      .then(() => { setSel(new Set()); setEdit(null); loadSellers(); tab === 'published' ? load() : setTab('published'); })
+      .then(() => { setSel(new Set()); setEdit(null); loadSellers(); load(); if (tab !== 'published') setTab('published'); })
       .catch(e => setErr(e.message));
   };
   const scan = async () => { for (const id of sel) await api('POST', { id }, '', '/api/idcheck').catch(e => setErr(e.message)); load(); };
@@ -244,6 +248,7 @@ export default function Screen({ admin = false }) {
     setType('');
     setFilter({});
     setQ('');
+    setQuery('');
     setFocusId(String(row.id));
     if (sizedFor !== 'all') chooseSized('all');
     if (row.itemStatus && TABS[row.itemStatus]) setTab(row.itemStatus);
@@ -404,9 +409,8 @@ export default function Screen({ admin = false }) {
   };
 
   const live = tab === 'review' || tab === 'published';
-  const shown = items.filter(i => searchMatch(i, q) && (!type || i.boot === type)).sort(byNewest);
   const unchecked = shown.filter(needsCheck).length;
-  const groups = tab === 'review' ? Object.entries(GROUPS).map(([k, l]) => [k, l, shown.filter(i => i.boot === k)]) : [[tab, tab === 'unposted' ? "Didn't post" : TABS[tab], shown]];
+  const chipList = chipButtons(LABELS);
   const setForm = f => e => setSellerForm({ ...sellerForm, [f]: e.target.value });
   const setField = f => e => setEdit({ ...edit, [f]: e.target.value });
 
@@ -493,9 +497,9 @@ export default function Screen({ admin = false }) {
         </details>}
       </div>}
 
-      <nav>{Object.entries(TABS).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+      <nav>{Object.entries(TABS).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{loaded && sizedReady ? ` (${view.tabCounts[k]})` : ''}</button>)}
         {admin && <button type="button" data-unposted-tab className={tab === 'unposted' ? 'on' : ''} onClick={() => setTab('unposted')}>Didn't post <span className="badge" data-unposted-count>{unpostedCount}</span></button>}</nav>
-      {who && shown.length > 0 && <p className={unchecked ? 'warn' : ''}>{unchecked ? `${unchecked} of ${shown.length} still need ${admin ? "the seller's" : 'your'} check.` : `All ${shown.length} here are approved.`}</p>}
+      {who && loaded && sizedReady && shown.length > 0 && <p className={unchecked ? 'warn' : ''}>{unchecked ? `${unchecked} of ${shown.length} still need ${admin ? "the seller's" : 'your'} check.` : `All ${shown.length} here are approved.`}</p>}
       {err && <p className="err">{err}</p>}
 
       <div className="tools">
@@ -508,16 +512,20 @@ export default function Screen({ admin = false }) {
         <div className="sized" role="group" aria-label="Sized for" data-sized-for={sizedFor}>
           <span>Sized for</span>
           {sizedForOptions(sizedCounts).map(([id, label]) => {
-            const n = sizedCounts ? sizedCounts[id] : null;
+            const n = listCounts ? listCounts[id] : null;
             return <button key={id} type="button" className={sizedFor === id ? 'on' : ''} aria-pressed={sizedFor === id}
               onClick={() => chooseSized(id)}>{label}{n == null ? '' : ` (${n})`}</button>;
           })}
         </div>
+        <button type="button" data-refresh onClick={() => load()}>Refresh</button>
       </div>
 
-      {shown.length > 0 && <div className="bar">
-        <label><input type="checkbox" checked={sel.size > 0 && sel.size === shown.length}
-          onChange={() => setSel(sel.size === shown.length ? new Set() : new Set(shown.map(i => i.id)))} /> {sel.size} selected</label>
+      {loaded && sizedReady && shown.length > 0 && <div className="bar">
+        <label data-select-all><input type="checkbox" checked={sel.size > 0 && sel.size === shown.length}
+          onChange={() => setSel(sel.size === shown.length ? new Set() : new Set(shown.map(i => i.id)))} /> {sel.size} selected
+          <small data-select-all-scope>{view.visibleCount === shown.length
+            ? `All ${shown.length} in this tab${view.page.pages > 1 ? ', including other pages' : ''}.`
+            : `All ${shown.length} in this tab. Group filters do not change select all.`}</small></label>
         {sel.size > 0 && <>
           {live && <span className="adj">
             <input inputMode="decimal" placeholder="Lower by" value={adj.value} onChange={e => setAdj({ ...adj, value: e.target.value })} />
@@ -538,17 +546,24 @@ export default function Screen({ admin = false }) {
         </>}
       </div>}
 
-      {who && shown.length === 0 && <p className="empty">{q || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : tab === 'unposted' ? "Nothing didn't post." : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
+      {who && (!sizedReady || !loaded) && <p className="empty">Loading…</p>}
+      {who && loaded && sizedReady && shown.length === 0 && <p className="empty">{query || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : tab === 'unposted' ? "Nothing didn't post." : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
 
-      {groups.filter(([, , list]) => list.length).map(([k, l, list]) => {
-        const f = FILTERS[filter[k]], visible = f ? list.filter(f[1]) : list;
+      {loaded && sizedReady && view.page.pages > 1 && <div className="pager" data-inventory-pager>
+        <button type="button" disabled={view.page.page <= 1} onClick={() => { setFocusId(null); setPage(p => Math.max(1, view.page.page - 1)); }}>Prev</button>
+        <span>Showing {view.page.start + 1}–{view.page.end} of {view.page.total}</span>
+        <button type="button" disabled={view.page.page >= view.page.pages} onClick={() => { setFocusId(null); setPage(view.page.page + 1); }}>Next</button>
+      </div>}
+
+      {loaded && sizedReady && view.sections.map(section => {
+        const k = section.key, l = section.label, list = section.rows;
         return <section key={k}>
           <h2>{l} ({list.length})
-            {Object.entries(FILTERS).map(([fk, [fl, test]]) => { const c = list.filter(test).length;
+            {chipList.map(([fk, fl]) => { const c = section.chipCounts[fk];
               return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} className={`chip ${fk in LABELS || fk === 'nogroup' ? 'miss' : ''} ${fk === 'check' ? 'miss' : ''} ${filter[k] === fk ? 'on' : ''}`}
                 onClick={() => setFilter({ ...filter, [k]: filter[k] === fk ? null : fk })}>{fl} ({c})</button>; })}
           </h2>
-          {visible.map(i => {
+          {section.pageRows.map(i => {
             const ready = exportReadiness(i);
             const proposal = asObj(i.opt_proposal);
             const maker = proposal?.maker;
@@ -660,6 +675,8 @@ label{display:flex;flex-direction:column;font-size:14px;color:#4a3d31;gap:4px}
 .run{width:100%;display:flex;flex-direction:column;gap:4px}.run progress{width:100%}.run small{color:#4a3d31}
 .failed{width:100%;font-size:14px;color:#a3261b;max-height:200px;overflow:auto}.failed a{color:inherit}
 .bar{position:sticky;top:0;padding:8px 0;background:#faf8f5;z-index:1}.bar label{flex-direction:row;align-items:center;gap:6px;font-size:16px;color:#2b2118}
+.bar small{font-size:13px;color:#4a3d31;font-weight:400}
+.pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.pager span{font-size:14px;color:#4a3d31}
 .adj{display:flex;gap:4px;flex-wrap:wrap}.adj input{width:90px}
 h2{font-size:16px;margin:16px 0 8px;color:#4a3d31;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .chip{font-size:13px;padding:4px 8px;border-radius:12px}.chip.miss{color:#a3261b;border-color:#e3b3ad}.chip.on{background:#1f6f6b;border-color:#1f6f6b;color:#fff}
