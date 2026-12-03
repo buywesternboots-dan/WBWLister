@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import { itemsApi } from '../lib/items-api.js';
 import { planLp } from '../lib/lp.js';
 import { planSizeFix, publishedToWbw, rawSizeOf, summarizeSizeFixes } from '../lib/size-fix.js';
-import { departmentOf, findSizeWidth, normWidth, parseSizeWidth } from '../lib/size-parse.js';
+import { departmentOf, findSizeWidth, isDWidth, isWomenWideCheckWidth, normWidth, parseSizeWidth } from '../lib/size-parse.js';
 import { sessionToken } from '../lib/session.js';
 import { enrich, enrichFor, importIsUnchanged, sourceFingerprint } from '../lib/wbw.js';
 
@@ -126,6 +126,51 @@ describe('size category', () => {
     const kept = enrichFor({ title: 'Youth boots', size: '3', description: '' }, { defaults: 'sized_for = Women' });
     assert.equal(kept.sized_for, 'Kids');
   });
+
+  it('sets a D width to men unless the listing says women or kids', () => {
+    assert.equal(isDWidth('D'), true);
+    assert.equal(isDWidth('d'), true);
+    assert.equal(isDWidth('EE'), false);
+    assert.equal(isDWidth('W'), false);
+    assert.equal(isWomenWideCheckWidth('D'), true);
+    assert.equal(isWomenWideCheckWidth('E'), true);
+    assert.equal(isWomenWideCheckWidth('EE'), true);
+    assert.equal(isWomenWideCheckWidth('EEE'), true);
+    assert.equal(isWomenWideCheckWidth('EEEE'), true);
+    assert.equal(isWomenWideCheckWidth('2E'), true);
+    assert.equal(isWomenWideCheckWidth('3E'), true);
+    assert.equal(isWomenWideCheckWidth('4E'), true);
+    assert.equal(isWomenWideCheckWidth('EW'), true);
+    assert.equal(isWomenWideCheckWidth('extra wide'), true);
+    assert.equal(isWomenWideCheckWidth('W'), false);
+    assert.equal(isWomenWideCheckWidth('wide'), false);
+    assert.equal(isWomenWideCheckWidth('B'), false);
+    const d = enrich({ title: 'Justin boots 10.5-D', description: 'Nice pair.' });
+    assert.equal(d.width, 'D');
+    assert.equal(d.sized_for, 'Men');
+    assert.equal(d.title, 'Justin boots 10.5-D');
+    assert.equal(d.description, 'Nice pair.');
+    const seller = enrichFor({ title: 'Justin boots 10.5-D', description: 'Nice pair.' }, { defaults: 'sized_for = Women' });
+    assert.equal(seller.width, 'D');
+    assert.equal(seller.sized_for, 'Men');
+    assert.equal(seller.title, 'Justin boots 10.5-D');
+    assert.equal(seller.description, 'Nice pair.');
+    const women = enrich({ title: "Women's Lucchese 9-D", description: '' });
+    assert.equal(women.width, 'D');
+    assert.equal(women.sized_for, 'Women');
+    assert.equal(women.title, "Women's Lucchese 9-D");
+    const kids = enrich({ title: 'Youth boots', size: '3-D', description: '' });
+    assert.equal(kids.width, 'D');
+    assert.equal(kids.sized_for, 'Kids');
+    const ee = enrichFor({ title: 'Justin boots 10-EE', description: 'Nice pair.' }, { defaults: 'sized_for = Women' });
+    assert.equal(ee.width, 'EE');
+    assert.equal(ee.sized_for, 'Women');
+    assert.equal(ee.title, 'Justin boots 10-EE');
+    assert.equal(ee.description, 'Nice pair.');
+    const eee = enrichFor({ title: 'Justin boots', description: 'Width: EEE' }, { defaults: 'sized_for = Women' });
+    assert.equal(eee.width, 'EEE');
+    assert.equal(eee.sized_for, 'Women');
+  });
 });
 
 describe('seller profile and reimport', () => {
@@ -160,12 +205,17 @@ describe('re-read sizes', () => {
     opt_original: { size: '10.5-D', title: 'Lucchese cowboy boots', description: 'Shaft height 12 in.' },
   };
 
-  it('recovers a hyphenated width and moves a size number off kids', () => {
+  it('recovers a hyphenated D width and sets men, not the women seller default', () => {
     assert.equal(rawSizeOf(base), '10.5-D');
     const plan = planSizeFix(base, seller);
     assert.equal(plan.patch.width, 'D');
     assert.equal(plan.patch.size, undefined);
-    assert.equal(plan.patch.sized_for, 'Women');
+    assert.equal(plan.patch.sized_for, 'Men');
+    assert.equal(plan.patch.title, undefined);
+    assert.equal(plan.patch.description, undefined);
+    const applied = { ...base, ...plan.patch };
+    assert.equal(applied.title, base.title);
+    assert.equal(applied.description, base.description);
     assert.equal(plan.flagged, false);
     assert.equal(plan.patch.guessed.includes('sized_for'), false);
     const summary = summarizeSizeFixes([plan]);
@@ -182,13 +232,47 @@ describe('re-read sizes', () => {
     assert.deepEqual(live.patch, {});
     assert.equal(live.flagged, true);
     assert.equal(live.would.width, 'D');
-    assert.equal(live.would.sized_for, 'Women');
+    assert.equal(live.would.sized_for, 'Men');
+    assert.equal(live.would.title, undefined);
+    assert.equal(live.would.description, undefined);
     assert.equal(publishedToWbw({ wbw_url: 'https://westernbootworld.com/p/1' }), true);
     assert.equal(publishedToWbw({ status: 'published' }), false);
     const summary = summarizeSizeFixes([live]);
     assert.equal(summary.flagged, 1);
     assert.equal(summary.changes, 0);
     assert.equal(summary.sized_for, 1);
+  });
+
+  it('keeps explicit women and kids on a D width, and does not send an E width to men', () => {
+    const womenItem = {
+      id: 12, title: "Women's Lucchese 9-D", description: 'Keep the words.',
+      size: '9', width: null, sized_for: 'Women', verified: [], guessed: [],
+    };
+    const women = planSizeFix(womenItem, { defaults: 'sized_for = Men' });
+    assert.equal(women.patch.width, 'D');
+    assert.equal(women.patch.sized_for, undefined);
+    assert.equal(women.patch.title, undefined);
+    assert.equal(women.patch.description, undefined);
+    const applied = { ...womenItem, ...women.patch };
+    assert.equal(applied.title, womenItem.title);
+    assert.equal(applied.description, womenItem.description);
+    const kids = planSizeFix({
+      id: 11, seller: 'ada', title: 'Youth boots', description: 'Small pair.',
+      size: '3', width: null, sized_for: null, verified: [], guessed: [],
+      opt_original: { size: '3-D' },
+    }, { defaults: 'sized_for = Women' });
+    assert.equal(kids.patch.width, 'D');
+    assert.equal(kids.patch.sized_for, 'Kids');
+    assert.equal(kids.patch.title, undefined);
+    const ee = planSizeFix({
+      id: 3, title: 'Justin boots', description: 'Nice pair.',
+      size: '8', width: null, sized_for: null, verified: [], guessed: [],
+      opt_original: { size: '8-EE' },
+    }, { defaults: 'sized_for = Women' });
+    assert.equal(ee.patch.width, 'EE');
+    assert.equal(ee.patch.sized_for, 'Women');
+    assert.equal(ee.patch.title, undefined);
+    assert.equal(ee.patch.description, undefined);
   });
 
   it('is an admin action, previews before it writes, and does not publish', async () => {

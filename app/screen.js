@@ -87,6 +87,22 @@ function WbwStatusBadges({ status, where }) {
   </ul>;
 }
 
+// Free-text brand. Suggestions never clear a name that is not in the list.
+function BrandInput({ value, onChange }) {
+  const text = value ?? '';
+  const q = String(text).trim().toLowerCase();
+  const exact = CHOICES.brand.some(name => name.toLowerCase() === q);
+  const opts = CHOICES.brand.filter(name => q && name.toLowerCase().includes(q)).slice(0, 8);
+  return <span className="brand-field">
+    <input data-brand-input value={text} autoComplete="off"
+      onChange={e => onChange(e.target.value)}
+      onBlur={e => onChange(e.target.value)} />
+    {q && !exact && opts.length > 0 && <span className="brand-suggest" data-brand-suggest>
+      {opts.map(name => <button key={name} type="button" onMouseDown={e => { e.preventDefault(); onChange(name); }}>{name}</button>)}
+    </span>}
+  </span>;
+}
+
 // Shared item screen. The admin interface passes admin; the seller interface at /seller does not, so those controls are not rendered.
 export default function Screen({ admin = false }) {
   const [who, setWho] = useState('');
@@ -144,12 +160,13 @@ export default function Screen({ admin = false }) {
   const loadRef = useRef(load); loadRef.current = load;
   const view = useMemo(() => inventoryView(items, {
     tab, sizedFor, type, query, chips: filter, page,
-    tabLabel: tab === 'unposted' ? "Didn't post" : (TABS[tab] || tab),
+    tabLabel: tab === 'unposted' ? "Didn't post" : tab === 'womenwide' ? 'Check: Women wide' : (TABS[tab] || tab),
   }), [items, tab, sizedFor, type, query, filter, page]);
   const shown = view.shown;
   const sizedCounts = loaded ? view.presenceCounts : null;
   const listCounts = loaded ? view.sizedCounts : null;
   const unpostedCount = loaded && sizedReady ? view.tabCounts.unposted : (Number(current?.unposted) || 0);
+  const womenWideCount = loaded && sizedReady ? view.tabCounts.womenwide : 0;
   const chooseSized = id => {
     const next = normalizeSizedForParam(id);
     setSizedFor(next);
@@ -260,10 +277,16 @@ export default function Screen({ admin = false }) {
   const bulk = body => act({ ids: [...sel], ...body });
   const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const lower = () => { const v = Number(adj.value); if (v > 0) bulk({ action: 'price', [adj.unit === '%' ? 'percent' : 'amount']: v }); };
-  const save = () => act({ ids: [edit.id], action: 'edit', ...Object.fromEntries(FIELDS.map(f => [f, edit[f]])) });
+  const fieldValues = () => {
+    const typed = Object.fromEntries(FIELDS.map(f => [f, edit[f]]));
+    const brandEl = document.querySelector('.form [data-brand-input]');
+    if (brandEl && brandEl.value !== '') typed.brand = brandEl.value;
+    return typed;
+  };
+  const save = () => act({ ids: [edit.id], action: 'edit', ...fieldValues() });
   const approve = item => {
     setErr('');
-    api('PATCH', { ids: [item.id], action: 'approve', ...(edit?.id === item.id ? Object.fromEntries(FIELDS.map(f => [f, edit[f]])) : {}) })
+    api('PATCH', { ids: [item.id], action: 'approve', ...(edit?.id === item.id ? fieldValues() : {}) })
       .then(() => { setSel(new Set()); setEdit(null); loadSellers(); load(); if (tab !== 'published') setTab('published'); })
       .catch(e => setErr(e.message));
   };
@@ -281,6 +304,10 @@ export default function Screen({ admin = false }) {
   const dismissOne = id => {
     setErr('');
     api('PATCH', { ids: [id], action: 'wbw-dismiss' }).then(() => { load(); loadSellers(); }).catch(e => setErr(e.message));
+  };
+  const markWomenWide = id => {
+    setErr('');
+    api('PATCH', { ids: [id], action: 'women-wide-ok' }).then(() => load()).catch(e => setErr(e.message));
   };
   const exportCsv = async () => {
     const picked = items.filter(i => sel.has(i.id)), rows = picked.filter(i => !needsCheck(i));
@@ -437,12 +464,12 @@ export default function Screen({ admin = false }) {
   const unchecked = shown.filter(needsCheck).length;
   const chipList = chipButtons(LABELS);
   const setForm = f => e => setSellerForm({ ...sellerForm, [f]: e.target.value });
-  const setField = f => e => setEdit({ ...edit, [f]: e.target.value });
+  const setField = f => e => { const value = e.target.value; setEdit(prev => prev ? { ...prev, [f]: value } : prev); };
 
   return (
     <main>
       <style>{css}</style>
-      {Object.entries(CHOICES).map(([f, opts]) => <datalist key={f} id={`dl-${f}`}>{opts.map(o => <option key={o} value={o} />)}</datalist>)}
+      {Object.entries(CHOICES).filter(([f]) => f !== 'brand' && f !== 'sized_for').map(([f, opts]) => <datalist key={f} id={`dl-${f}`}>{opts.map(o => <option key={o} value={o} />)}</datalist>)}
 
       <div className="who">
         {!admin ? <strong>{current?.display_name ?? who}</strong> : <>Seller: <select value={who} onChange={e => switchTo(e.target.value)}>
@@ -525,7 +552,8 @@ export default function Screen({ admin = false }) {
       </div>}
 
       <nav>{Object.entries(TABS).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{loaded && sizedReady ? ` (${view.tabCounts[k]})` : ''}</button>)}
-        {admin && <button type="button" data-unposted-tab className={tab === 'unposted' ? 'on' : ''} onClick={() => setTab('unposted')}>Didn't post <span className="badge" data-unposted-count>{unpostedCount}</span></button>}</nav>
+        {admin && <button type="button" data-unposted-tab className={tab === 'unposted' ? 'on' : ''} onClick={() => setTab('unposted')}>Didn't post <span className="badge" data-unposted-count>{unpostedCount}</span></button>}
+        {admin && <button type="button" data-womenwide-tab className={tab === 'womenwide' ? 'on' : ''} onClick={() => setTab('womenwide')}>Check: Women wide <span className="badge" data-womenwide-count>{womenWideCount}</span></button>}</nav>
       {who && loaded && sizedReady && shown.length > 0 && <p className={unchecked ? 'warn' : ''}>{unchecked ? `${unchecked} of ${shown.length} still need ${admin ? "the seller's" : 'your'} check.` : `All ${shown.length} here are approved.`}</p>}
       {err && <p className="err">{err}</p>}
 
@@ -564,7 +592,7 @@ export default function Screen({ admin = false }) {
           {live && <button onClick={() => bulk({ action: 'remove' })}>Remove</button>}
           {tab === 'pending' && <button className="primary" onClick={() => bulk({ action: 'sold' })}>Mark sold</button>}
           {tab === 'pending' && <button onClick={() => bulk({ action: 'restore' })}>Still for sale</button>}
-          {!live && tab !== 'pending' && tab !== 'unposted' && <button onClick={() => bulk({ action: 'restore' })}>Restore</button>}
+          {!live && tab !== 'pending' && tab !== 'unposted' && tab !== 'womenwide' && <button onClick={() => bulk({ action: 'restore' })}>Restore</button>}
           {admin && <button onClick={scan}>Scan photos for ID info</button>}
           {admin && <button onClick={() => { const to = prompt('Move the selected items to which seller?'); if (to) bulk({ action: 'move', to }); }}>Move to seller…</button>}
           {admin && <button type="button" data-amcaso disabled={run?.busy} onClick={() => runAmcaso([...sel])}>AMCASO WBW</button>}
@@ -574,7 +602,7 @@ export default function Screen({ admin = false }) {
       </div>}
 
       {who && (!sizedReady || !loaded) && <p className="empty">Loading…</p>}
-      {who && loaded && sizedReady && shown.length === 0 && <p className="empty">{query || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : tab === 'unposted' ? "Nothing didn't post." : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
+      {who && loaded && sizedReady && shown.length === 0 && <p className="empty">{query || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : tab === 'unposted' ? "Nothing didn't post." : tab === 'womenwide' ? "No women's wide widths to check." : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
 
       {loaded && sizedReady && view.page.pages > 1 && <div className="pager" data-inventory-pager>
         <button type="button" disabled={view.page.page <= 1} onClick={() => { setFocusId(null); setPage(p => Math.max(1, view.page.page - 1)); }}>Prev</button>
@@ -608,6 +636,8 @@ export default function Screen({ admin = false }) {
                 <span>{LABELS[f]}{unverified(i).includes(f) && ' — auto-filled, verify'}
                   {PRESETS[f]?.map(p => <button key={p} type="button" className="preset" onClick={() => setEdit({ ...edit, [f]: p })}>{p}</button>)}</span>
                 {f === 'description' ? <textarea rows="4" value={edit[f] ?? ''} onChange={setField(f)} />
+                  : f === 'brand' ? <BrandInput value={edit.brand ?? ''} onChange={value => setEdit(prev => prev ? { ...prev, brand: value } : prev)} />
+                  : f === 'sized_for' ? <select data-sized-for-select value={edit.sized_for ?? ''} onChange={setField('sized_for')}><option value="">Select…</option><option value="Men">Men</option><option value="Women">Women</option><option value="Kids">Kids</option></select>
                   : <input list={CHOICES[f] && `dl-${f}`} value={(f === 'width' ? displayWidth(edit[f]) : edit[f]) ?? ''} onChange={setField(f)} />}</label>)}
               {i.missing_group_price && <small className="err">Missing group price — spreadsheet price kept</small>}
               {i.opt_error && <small className="err">Optimization failed: {i.opt_error}</small>}
@@ -624,6 +654,9 @@ export default function Screen({ admin = false }) {
               {tab === 'unposted' && admin && <span onClick={e => e.stopPropagation()}>
                 <button type="button" data-unposted-retry onClick={() => retryWbw.current(i.id)}>Retry</button>
                 <button type="button" data-unposted-dismiss onClick={() => dismissOne(i.id)}>Mark OK</button>
+              </span>}
+              {tab === 'womenwide' && admin && <span onClick={e => e.stopPropagation()}>
+                <button type="button" data-womenwide-ok onClick={() => markWomenWide(i.id)}>Looks right</button>
               </span>}
               {i.asmowbw?.media === 'asmowbw' && <small data-amcaso-applied>AMCASO WBW applied{i.asmowbw.applied_at ? ` ${String(i.asmowbw.applied_at).slice(0, 10)}` : ''}{i.asmowbw.warnings?.length ? ` · ${i.asmowbw.warnings.length} photo warning(s)` : ''}</small>}
               {admin && <span className="amcaso-row" onClick={e => e.stopPropagation()}>
@@ -717,6 +750,7 @@ h2{font-size:16px;margin:16px 0 8px;color:#4a3d31;display:flex;flex-wrap:wrap;ga
 .pics{display:flex;flex-wrap:wrap;gap:4px;width:152px;align-items:center}.pics img,.pics .noimg{width:72px;height:72px}.photocount{flex:1 0 100%;font-size:13px;color:#4a3d31}
 .info{display:flex;flex-direction:column;gap:4px;cursor:pointer;flex:1;min-width:0}.info small{color:#4a3d31}
 .form{display:flex;flex-direction:column;gap:8px;flex:1;min-width:0}.form label>span{display:flex;align-items:center;flex-wrap:wrap}
+.brand-field{display:flex;flex-direction:column;gap:4px}.brand-suggest{display:flex;flex-direction:column;gap:2px}.brand-suggest button{text-align:left;background:#fff}
 dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px 12px;margin:6px 0;font-size:14px}dt{color:#4a3d31;font-size:12px}dd{margin:0}
 .desc{font-size:15px;color:#2b2118;margin:4px 0;white-space:pre-line}
 .src{font-size:14px;color:#1f6f6b;align-self:flex-start}
