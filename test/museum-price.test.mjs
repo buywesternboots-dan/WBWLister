@@ -297,7 +297,7 @@ describe('where the flag is shown', () => {
     const screen = read('app/screen.js');
     assert.match(screen, /Missing group price/);
     assert.match(screen, /missing a group price/);
-    assert.match(screen, /No group price/);
+    assert.match(read('lib/inventory-view.js'), /No group price/);
     assert.equal(Object.keys(CSV).includes('missing_group_price'), false);
     assert.equal(Object.values(CSV).includes('Missing group price'), false);
     assert.match(read('lib/export.js'), /Do not add columns/);

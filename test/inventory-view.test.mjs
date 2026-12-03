@@ -1,0 +1,184 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { itemsResponse } from '../lib/items-api.js';
+import {
+  chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, pageOf, SEARCH_DEBOUNCE_MS,
+} from '../lib/inventory-view.js';
+import { sessionToken } from '../lib/session.js';
+
+const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+const ENV = { NODE_ENV: 'production', ADMIN_PASSWORD: 'staff-secret', APP_PASSWORD: 'signing-secret' };
+
+const row = (id, extra = {}) => ({
+  id,
+  seller: 'ada',
+  status: 'review',
+  boot: 'boot',
+  sized_for: 'Men',
+  title: `Boot ${id}`,
+  brand: 'Ariat',
+  material: 'Leather',
+  price: 100,
+  condition: 'Broken In',
+  approved_at: '2026-01-02T00:00:00.000Z',
+  guessed: [],
+  created_at: new Date(Date.UTC(2026, 0, 1) + id * 1000).toISOString(),
+  ...extra,
+});
+
+const base = [
+  row(1, { title: 'Ariat mens', created_at: '2026-02-01T00:00:00.000Z' }),
+  row(2, { status: 'published', sized_for: 'Women', title: 'Women lucchese', brand: 'Lucchese', wbw_publication_error: 'Already on WBW.', created_at: '2026-04-01T00:00:00.000Z' }),
+  row(3, { status: 'published', boot: 'belt', title: 'Men belt', created_at: '2026-03-01T00:00:00.000Z' }),
+  row(4, { status: 'sold', sized_for: 'Kids', title: 'Youth pair', approved_at: null, wbw_needs_review: 't', created_at: '2026-05-01T00:00:00.000Z' }),
+  row(5, { status: 'pending', sized_for: null, title: 'style 2 boots', price: null, created_at: '2026-01-15T00:00:00.000Z' }),
+];
+
+test('tabs include Didn\'t post, and that row can still sit on its status tab', () => {
+  const review = inventoryView(base, { tab: 'review' });
+  assert.deepEqual(review.shown.map(i => i.id), [1]);
+  const published = inventoryView(base, { tab: 'published' });
+  assert.deepEqual(published.shown.map(i => i.id), [2, 3]);
+  const unposted = inventoryView(base, { tab: 'unposted', tabLabel: "Didn't post" });
+  assert.deepEqual(unposted.shown.map(i => i.id), [4, 2]);
+  assert.equal(unposted.sections[0].label, "Didn't post");
+  assert.equal(unposted.tabCounts.unposted, 2);
+  assert.equal(unposted.tabCounts.published, 2);
+  assert.equal(inventoryView(base, { tab: 'pending' }).shown.map(i => i.id).join(), '5');
+  assert.equal(inventoryView(base, { tab: 'archived' }).shown.length, 0);
+});
+
+test('sized for, boot type, and search narrow the same list the counts describe', () => {
+  const men = inventoryView(base, { tab: 'published', sizedFor: 'men' });
+  assert.deepEqual(men.shown.map(i => i.id), [3]);
+  assert.equal(men.sizedCounts.men, 1);
+  assert.equal(men.sizedCounts.women, 1);
+  assert.equal(men.sizedCounts.all, 2);
+  assert.equal(men.tabCounts.published, men.shown.length);
+  assert.equal(men.presenceCounts.women, 1);
+
+  const belts = inventoryView(base, { tab: 'published', type: 'belt' });
+  assert.deepEqual(belts.shown.map(i => i.id), [3]);
+  assert.equal(belts.tabCounts.published, 1);
+  assert.equal(belts.tabCounts.review, 0);
+
+  const hash = inventoryView(base, { tab: 'published', query: '#2' });
+  assert.deepEqual(hash.shown.map(i => i.id), [2]);
+  const digits = inventoryView(base, { tab: 'pending', query: '2' });
+  assert.deepEqual(digits.shown.map(i => i.id), [5]);
+  const both = inventoryView([...base, row(8, { title: 'pair 2', status: 'published', sized_for: 'Women' })], { tab: 'published', query: '2' });
+  assert.deepEqual(both.shown.map(i => i.id).sort(), [2, 8]);
+  const family = inventoryView(base, { tab: 'review', query: 'Rios' });
+  assert.deepEqual(family.shown.map(i => i.id), []);
+  const rios = inventoryView([row(7, { brand: 'Rios of Mercedes', title: 'custom' })], { query: 'Rios' });
+  assert.deepEqual(rios.shown.map(i => i.id), [7]);
+
+  const searched = inventoryView(base, { tab: 'published', query: 'lucchese' });
+  assert.equal(searched.sizedCounts.women, searched.shown.length);
+  assert.equal(searched.presenceCounts.all, 2);
+  assert.equal(searched.tabCounts.published, 1);
+  assert.equal(inventoryView(base, { tab: 'sold', sizedFor: "Kids" }).tabCounts.sold, 1);
+  assert.equal(inventoryView(base, { tab: 'sold', sizedFor: "Kids" }).tabCounts.unposted, 1);
+});
+
+test('group chips narrow rows and their counts, and select-all keeps the pre-chip ids', () => {
+  const open = inventoryView(base, { tab: 'sold' });
+  assert.equal(open.sections[0].chipCounts.check, 1);
+  assert.equal(open.sections[0].chipCounts.approved, 0);
+  assert.deepEqual(open.matchIds, [4]);
+  const checked = inventoryView(base, { tab: 'sold', chips: { sold: 'check' } });
+  assert.deepEqual(checked.visibleRows.map(i => i.id), [4]);
+  assert.equal(checked.sections[0].chipCounts.check, checked.visibleRows.length);
+  assert.deepEqual(checked.matchIds, [4]);
+
+  const pending = inventoryView(base, { tab: 'pending', chips: { pending: 'price' } });
+  assert.equal(pending.sections[0].chipCounts.price, 1);
+  assert.deepEqual(pending.visibleRows.map(i => i.id), [5]);
+  assert.deepEqual(pending.matchIds, [5]);
+  assert.equal(isReady(base[0]), true);
+  assert.equal(isReady(base[4]), false);
+
+  const review = inventoryView(base, { tab: 'review', pageSize: 1, page: 1 });
+  assert.deepEqual(review.matchIds, [1]);
+  assert.equal(review.page.rows.length, 1);
+  const mixed = inventoryView([
+    row(1, { boot: 'boot', created_at: '2026-02-01T00:00:00.000Z' }),
+    row(3, { boot: 'belt', created_at: '2026-06-01T00:00:00.000Z' }),
+  ], { tab: 'review', pageSize: 1, page: 2 });
+  assert.deepEqual(mixed.matchIds, [3, 1]);
+  assert.deepEqual(mixed.page.rows.map(i => i.id), [3]);
+  assert.equal(mixed.sections.find(s => s.key === 'boot').pageRows.length, 0);
+  assert.deepEqual(mixed.sections.find(s => s.key === 'belt').pageRows.map(i => i.id), [3]);
+  assert.deepEqual(chipButtons({ price: 'Source price*', width: 'Width' }).slice(0, 2), [['check', 'Needs a check'], ['approved', 'Approved']]);
+});
+
+test('pages are 50 rows and select-all ids cover every page', () => {
+  const items = Array.from({ length: 120 }, (_, n) => row(n + 1));
+  const first = inventoryView(items, { page: 1 });
+  assert.equal(PAGE_SIZE, 50);
+  assert.equal(SEARCH_DEBOUNCE_MS, 150);
+  assert.equal(first.page.pages, 3);
+  assert.equal(first.page.rows.length, 50);
+  assert.equal(first.page.start, 0);
+  assert.equal(first.matchIds.length, 120);
+  assert.equal(first.page.rows.length < first.matchIds.length, true);
+  assert.equal(first.shown[0].id, 120);
+  const second = inventoryView(items, { page: 2 });
+  assert.equal(second.page.rows[0].id, 70);
+  assert.equal(second.page.rows.length, 50);
+  const last = inventoryView(items, { page: 9 });
+  assert.equal(last.page.page, 3);
+  assert.equal(last.page.rows.length, 20);
+  assert.equal(last.page.end, 120);
+  assert.deepEqual(pageOf(items, 0).rows.map(i => i.id), pageOf(items, 1).rows.map(i => i.id));
+  assert.equal(pageForId(first.visibleRows, 120), 1);
+  assert.equal(pageForId(first.visibleRows, 70), 2);
+  assert.equal(pageForId(first.visibleRows, 1), 3);
+  assert.equal(pageForId(first.visibleRows, 999), 1);
+  assert.equal(inventoryView(null).shown.length, 0);
+  assert.equal(inventoryView(items, { query: '#50' }).matchIds.join(), '50');
+});
+
+test('the screen loads every status once and filters locally', () => {
+  const screen = read('app/screen.js');
+  assert.match(screen, /\?status=all/);
+  assert.match(screen, /useMemo\(\(\) => inventoryView/);
+  assert.match(screen, /SEARCH_DEBOUNCE_MS/);
+  assert.match(screen, /data-refresh/);
+  assert.match(screen, /data-inventory-pager/);
+  assert.match(screen, /data-select-all/);
+  assert.doesNotMatch(screen, /sized_for=\$\{encodeURIComponent/);
+  assert.doesNotMatch(screen, /\[tab, me\?\.seller, sizedFor, sizedReady\]/);
+  assert.match(read('lib/wbw.js'), /status === 'all'/);
+  assert.match(read('lib/items-api.js'), /sizedForListing/);
+});
+
+test('GET ?status=all returns every status and ?sized_for= still filters', async () => {
+  const token = await sessionToken('admin', ENV.APP_PASSWORD);
+  const rows = [...base, row(9, { seller: 'bea', status: 'published', title: 'Other shop' })];
+  const db = {
+    calls: [],
+    async getItems(seller, status) {
+      this.calls.push([seller, status]);
+      const mine = rows.filter(i => i.seller === seller);
+      if (status === 'all') return mine;
+      if (status === 'unposted') return mine.filter(i => i.wbw_needs_review || i.wbw_publication_error);
+      return mine.filter(i => i.status === status);
+    },
+  };
+  const get = q => itemsResponse(new Request(`http://localhost/api/items${q}`, {
+    headers: { 'x-auth': token, authorization: 'Bearer ada' },
+  }), db, ENV);
+  const all = await (await get('?status=all')).json();
+  assert.ok(Array.isArray(all));
+  assert.deepEqual(all.map(i => i.id), [1, 2, 3, 4, 5]);
+  const women = await (await get('?status=all&sized_for=women')).json();
+  assert.deepEqual(women.items.map(i => i.id), [2]);
+  assert.equal(women.counts.all, 5);
+  assert.equal(women.counts.women, 1);
+  const legacy = await (await get('?status=review')).json();
+  assert.ok(Array.isArray(legacy));
+  assert.deepEqual(legacy.map(i => i.id), [1]);
+  assert.deepEqual(db.calls, [['ada', 'all'], ['ada', 'all'], ['ada', 'review']]);
+});

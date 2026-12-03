@@ -101,7 +101,8 @@ test('the inventory screen asks the server, remembers the choice, and leaves bul
   const api = read('lib/items-api.js');
   assert.match(screen, /aria-label="Sized for"/);
   assert.match(screen, /SIZED_FOR_STORAGE_KEY/);
-  assert.match(screen, /sized_for=\$\{encodeURIComponent\(sizedFor\)\}/);
+  assert.match(screen, /\?status=all/);
+  assert.doesNotMatch(screen, /sized_for=\$\{encodeURIComponent\(sizedFor\)\}/);
   assert.match(screen, /sizedForOptions\(sizedCounts\)/);
   assert.match(screen, /localStorage/);
   assert.match(api, /sizedForListing/);
