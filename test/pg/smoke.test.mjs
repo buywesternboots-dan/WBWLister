@@ -55,7 +55,7 @@ describe('postgres smoke', () => {
     assert.equal(stored[0].kind, 'object');
     assert.match(stored[0].description, /Old heel/);
 
-    await saveSeller({ name: 'ada', display_name: 'Ada' });
+    await saveSeller({ name: 'ada', display_name: 'Ada', location: 'Austin, TX' });
     const proposal = await proposeOptimization('ada', created.id);
     assert.match(proposal.proposal.description, /Old heel|AAA/);
     await raw.query(`update items set status = 'published', approved_at = now(), approved_by = 'ada@shop.test', changed_at = '2020-01-01T00:00:00Z' where id = $1`, [created.id]);

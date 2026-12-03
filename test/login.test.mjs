@@ -57,30 +57,34 @@ test('register and sign in by email or by phone; a wrong password does not', asy
     else records.push(row);
     return row;
   };
-  const ada = await add({ display_name: "Ada's Boots", email: 'Ada@Shop.TEST', password: 'ada-secret' });
-  const bea = await add({ display_name: 'Bea Boots', phone: '(555) 222-3333', password: 'bea-secret' });
+  const ada = await add({ display_name: "Ada's Boots", email: 'Ada@Shop.TEST', password: 'ada-secret', location: 'Austin, TX' });
+  const bea = await add({ display_name: 'Bea Boots', phone: '(555) 222-3333', password: 'bea-secret', location: 'El Paso, TX' });
   assert.equal(ada.name, 'adas-boots');
   assert.equal(ada.hash.includes('ada-secret'), false);
   assert.match(ada.hash, /^scrypt\$/);
   assert.equal(bea.phone, '+15552223333');
+  assert.equal(ada.location, 'Austin, TX');
+  assert.equal(bea.location, 'El Paso, TX');
   assert.deepEqual(await matchSeller(records, 'ada@shop.test', 'ada-secret'), { role: 'seller', seller: 'adas-boots', version: 0 });
   assert.deepEqual(await matchSeller(records, '5552223333', 'bea-secret'), { role: 'seller', seller: 'bea-boots', version: 0 });
   assert.deepEqual(await matchSeller(records, '+1 555 222 3333', 'bea-secret'), { role: 'seller', seller: 'bea-boots', version: 0 });
   assert.equal(await matchSeller(records, 'ada@shop.test', 'wrong-password'), null);
   assert.equal(await matchSeller(records, '5552223333', 'ada-secret'), null);
   assert.equal(await matchSeller(records, 'other@shop.test', 'bea-secret'), null);
-  await assert.rejects(() => add({ display_name: 'Other', email: 'ada@shop.test', password: 'another-secret' }), /already on a seller/);
-  await assert.rejects(() => add({ display_name: 'Nope', password: 'long-enough' }), /email or a phone/);
-  await assert.rejects(() => add({ display_name: 'Nope', email: 'a@b.co', password: 'short' }), /at least 8/);
+  await assert.rejects(() => add({ display_name: 'Other', email: 'ada@shop.test', password: 'another-secret', location: 'Austin, TX' }), /already on a seller/);
+  await assert.rejects(() => add({ display_name: 'Nope', password: 'long-enough', location: 'Austin, TX' }), /email or a phone/);
+  await assert.rejects(() => add({ display_name: 'Nope', email: 'a@b.co', password: 'short', location: 'Austin, TX' }), /at least 8/);
+  await assert.rejects(() => add({ display_name: 'Nope', email: 'c@d.co', password: 'long-enough' }), /Location \(city, state\)/);
+  await assert.rejects(() => add({ display_name: 'Nope', email: 'c@d.co', password: 'long-enough', location: 'x'.repeat(201) }), /200 characters/);
 });
 
 test('registering does not claim a seller that has no password yet', async () => {
   const records = [{ name: 'ada', email: 'ada@shop.test', phone: null, hash: 'old-sha', salt: 's', display_name: 'Ada' }];
-  await assert.rejects(() => registerSeller(records, { display_name: 'Ada Boots', email: 'ADA@shop.test', password: 'new-secret' }), /already on a seller/);
+  await assert.rejects(() => registerSeller(records, { display_name: 'Ada Boots', email: 'ADA@shop.test', password: 'new-secret', location: 'Austin, TX' }), /already on a seller/);
   assert.equal(records[0].hash, 'old-sha');
   assert.equal(records[0].name, 'ada');
   const phone = [{ name: 'bea', email: null, phone: '+15552223333', hash: '', salt: '', display_name: 'Bea' }];
-  await assert.rejects(() => registerSeller(phone, { display_name: 'Bea', phone: '5552223333', password: 'bea-secret' }), /already on a seller/);
+  await assert.rejects(() => registerSeller(phone, { display_name: 'Bea', phone: '5552223333', password: 'bea-secret', location: 'Austin, TX' }), /already on a seller/);
   assert.equal(phone[0].hash, '');
 });
 

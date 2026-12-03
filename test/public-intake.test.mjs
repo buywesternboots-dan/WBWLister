@@ -15,7 +15,7 @@ const DEPOP = 'https://www.depop.com/westernbootworld/';
 const SITE = 'https://adaboots.example/shop';
 const ENV = { NODE_ENV: 'production', ADMIN_PASSWORD: 'staff-secret', APP_PASSWORD: 'signing-secret', INTAKE_SECRET: 'test-intake-secret' };
 const valid = (extra = {}) => ({
-  display_name: 'Ada Boots', username: 'ada_boots', email: 'ada@shop.test',
+  display_name: 'Ada Boots', username: 'ada_boots', email: 'ada@shop.test', location: 'Austin, TX',
   password: 'temporary1', import_mode: 'draft', has_wbw_account: 'no', ...extra,
 });
 
@@ -57,7 +57,9 @@ describe('public intake validation', () => {
   it('allows optional fields to be blank', () => {
     const v = validatePublicIntake(valid());
     assert.equal(v.phone, null);
-    assert.equal(v.location, null);
+    assert.equal(v.location, 'Austin, TX');
+    assert.throws(() => validatePublicIntake(valid({ location: '  ' })), /Ask: where are you located\? is required/);
+    assert.throws(() => validatePublicIntake(valid({ location: 'x'.repeat(201) })), /too long/);
     assert.equal(v.terms, null);
     assert.equal(v.defaults, null);
     assert.equal(v.photo, null);
@@ -244,6 +246,8 @@ describe('intake v2 fields', () => {
       'Ask: where do you sell boots today?', 'Ask: what kind of boots do you deal in?', 'Ask: roughly how many boots (and belts) do you have to list?',
       'Ask: anything else we should know?', 'Email preferences', 'Profile photo']) assert.ok(form.includes(s), s);
     assert.ok(form.indexOf('Optional') < form.indexOf('Profile photo'));
+    assert.ok(form.indexOf('Ask: where are you located?') < form.indexOf('<legend>Optional</legend>'));
+    assert.match(form, /Ask: where are you located\?<input required/);
     assert.match(store, /add column if not exists username/);
     assert.match(store, /add column if not exists email_prefs jsonb/);
   });

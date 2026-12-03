@@ -16,7 +16,7 @@ export default function Login() {
     setErr('');
     const f = e.target;
     const body = mode === 'reg'
-      ? { display_name: f.shop.value, email: f.email.value, phone: f.phone.value, password: f.password.value }
+      ? { display_name: f.shop.value, email: f.email.value, phone: f.phone.value, location: f.location.value, password: f.password.value }
       : mode === 'invite' ? { invite: code, password: f.password.value }
       : { email: f.email.value, password: f.password.value };
     if (mode === 'reg' && !body.email.trim() && !body.phone.trim()) return setErr('Add an email or a phone number.');
@@ -29,6 +29,9 @@ export default function Login() {
   return <form onSubmit={submit} style={{ maxWidth: 420, margin: '12vh auto', display: 'flex', flexDirection: 'column', gap: 8, font: '16px system-ui', padding: 16 }}>
     <strong>BootLister</strong>
     {mode === 'reg' && <input name="shop" placeholder="Shop name" required autoFocus style={field} />}
+    {mode === 'reg' && <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>Location (city, state)
+      <input name="location" placeholder="City, state" required maxLength={200} style={field} />
+    </label>}
     {mode === 'invite' ? <input data-private="" value={code} onChange={e => setCode(e.target.value)} placeholder="Invite code" autoFocus required style={field} />
       : <input data-private="" name="email" type={mode === 'reg' ? 'email' : 'text'} placeholder={mode === 'reg' ? 'Email (or leave blank and use phone)' : 'Email, phone, or admin'} autoComplete="username" required={mode === 'in'} autoFocus={mode === 'in'} style={field} />}
     {mode === 'reg' && <input data-private="" name="phone" type="tel" placeholder="Phone (or leave blank and use email)" autoComplete="tel" style={field} />}
@@ -38,7 +41,7 @@ export default function Login() {
     <button type="button" onClick={() => { setMode(mode === 'invite' ? 'in' : 'invite'); setErr(''); }} style={{ ...field, background: '#fff' }}>{mode === 'invite' ? 'Back to log in' : 'Have an invite code?'}</button>
     <a href="/intake" style={{ ...field, textAlign: 'center', textDecoration: 'none' }}>Joining as a seller? Start with this short form</a>
     <small style={{ color: '#6b5a4a' }}>
-      Sellers register with an email or a phone number and a password, then only see their own items. An existing seller is not claimed by registering again — an admin sets the password or gives you an invite code. Approving a listing marks it exported here — nothing is sent to the live site yet. Staff sign in with the username admin and the admin password. In production the site stays closed until that password is set (ADMIN_PASSWORD, or APP_PASSWORD if that is the one configured).
+      Sellers register with a shop name, Location (city, state), an email or a phone number, and a password, then only see their own items. An existing seller is not claimed by registering again — an admin sets the password or gives you an invite code. Approving a listing marks it exported here — nothing is sent to the live site yet. Staff sign in with the username admin and the admin password. In production the site stays closed until that password is set (ADMIN_PASSWORD, or APP_PASSWORD if that is the one configured).
     </small>
     {err && <small style={{ color: '#a3261b' }}>{err}</small>}
   </form>;

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { connectBlockError, wbwUsernameLabel } from '../lib/seller-connect';
 import { needsReview, noteBatch, resultSummary } from '../lib/wbw-result';
 
 const SHIP = [['conus', 'Continental US'], ['usa', 'USA'], ['global', 'Global'], ['pickup', 'Pickup']];
@@ -35,8 +36,10 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
     finally { setBusy(false); }
   };
   const test = () => run(async () => { setHealth(await call('GET', null, '?action=health')); });
+  const blocked = connectBlockError(seller);
   const connect = () => run(async () => {
     if (!authorized) throw new Error('Tick authorized to confirm the seller permitted account setup.');
+    if (blocked) throw new Error(blocked);
     await call('POST', { action: 'seller', seller: seller.seller, authorized: true });
     setNote('Seller connected.');
     onSaved?.();
@@ -47,6 +50,7 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
     onSaved?.();
   });
   const sendIds = async ids => {
+    if (blocked) throw new Error(blocked);
     const publish = mode === 'publish';
     if (!ids.length) throw new Error('Select at least one listing.');
     if (publish && !String(shippingCost).trim()) throw new Error('Enter the shipping cost.');
@@ -99,11 +103,12 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
       <p className="hint">Email, display name, and location come from this seller’s saved record.</p>
       <p>{seller?.email || 'No email on file'} · {seller?.display_name || 'No display name'} · {seller?.location || 'No location'}</p>
       {(seller?.wbw_seller_id || checked) && <p>WBW profile {seller.wbw_seller_id || '—'}{checked ? ` · last checked ${String(checked).replace('T', ' ').slice(0, 16)}` : ''}</p>}
+      {wbwUsernameLabel(seller?.wbw_username) && <p data-wbw-username>{wbwUsernameLabel(seller.wbw_username)}</p>}
       {seller?.wbw_external_id && !seller?.wbw_seller_id && <p className="err" data-wbw-connect-gap>This seller is not connected to WBW. Connect seller again before sending listings.</p>}
       <span>
         <button type="button" disabled={busy} onClick={test}>Test connection</button>
         <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)} /> Seller authorized account setup and inventory transfer</label>
-        <button type="button" disabled={busy} onClick={connect}>Connect seller</button>
+        <button type="button" disabled={busy || !!blocked} onClick={connect}>Connect seller</button>
         <button type="button" disabled={busy} onClick={refresh}>Refresh status</button>
       </span>
       {health && <p data-wbw-health>Connection {health.ok ? 'ok' : 'not ok'}{Array.isArray(health.capabilities) ? ` · ${health.capabilities.join(', ')}` : ''}{health.limits ? ` · ${health.limits.itemsPerRequest} per request, ${health.limits.photosPerItem} photos` : ''}</p>}
@@ -116,7 +121,7 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
           </select>
           <input value={shippingCost} onChange={e => setShippingCost(e.target.value)} placeholder="Shipping cost" aria-label="Shipping cost" />
         </>}
-        <button type="button" className="primary" disabled={busy} onClick={send}>Send to WBW ({selected.length})</button>
+        <button type="button" className="primary" disabled={busy || !!blocked} onClick={send}>Send to WBW ({selected.length})</button>
         {results.some(r => r.unconfirmed) && <button type="button" disabled={busy} onClick={retry}>Retry unconfirmed</button>}
       </span>
       {note && <p>{note}</p>}
