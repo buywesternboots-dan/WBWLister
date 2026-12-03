@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { GET, wbwApi } from '../app/api/wbw/route.js';
-import { classifyImport, mapListing, payloadFingerprint, redactSecret, WBW_API_URL } from '../lib/wbw-api.js';
+import { classifyImport, mapListing, payloadFingerprint, redactSecret, sellerStatusPatch, WBW_API_URL } from '../lib/wbw-api.js';
 import { SELLER_FIELDS } from '../lib/wbw.js';
 import { sessionToken } from '../lib/session.js';
 
@@ -198,6 +198,8 @@ test('connect and status use the saved seller, ignore browser account fields, an
   assert.equal(sent.user_id, undefined);
   assert.equal(JSON.stringify(sent).includes('evil@example.com'), false);
   assert.equal(connected.seller.wbw_seller_id, 'wbw-seller-9');
+  assert.equal(connected.seller.wbw_username, 'ada');
+  assert.equal(connected.seller.location, 'Austin, TX');
   assert.equal(connected.seller.wbw_signed_up, true);
   assert.equal(connected.seller.wbw_phone_verified, false);
   assert.equal(connected.seller.wbw_status_checked_at, '2026-11-28T15:00:00.000Z');
@@ -612,13 +614,119 @@ test('a failed first connect clears the new seller link and shows the reason', a
   assert.equal(db.sellers.get('ada').wbw_external_id, null);
   assert.equal(db.sellers.get('ada').wbw_seller_id, undefined);
 
-  db.sellers.set('bea', { name: 'bea', email: 'bea@shop.test', display_name: 'Bea Boots', wbw_external_id: '22222222-2222-4222-8222-222222222222' });
+  db.sellers.set('bea', { name: 'bea', email: 'bea@shop.test', display_name: 'Bea Boots', location: 'Dallas, TX', wbw_external_id: '22222222-2222-4222-8222-222222222222' });
   const again = mockFetch(() => jsonRes(503, {}));
   await assert.rejects(
     () => wbwApi(req('POST', admin, { action: 'seller', seller: 'bea', authorized: true }), db, ENV, again),
     /did not connect this seller/i,
   );
   assert.equal(db.sellers.get('bea').wbw_external_id, '22222222-2222-4222-8222-222222222222');
+});
+
+test('connect and send refuse a seller missing Email or Location (city, state) before any WBW call', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  const seen = mockFetch(() => { throw new Error('WBW should not be called'); });
+  db.sellers.set('ada', { name: 'ada', email: '', display_name: 'Ada Boots', location: '' });
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: true }), db, ENV, seen),
+    e => {
+      assert.match(e.message, /Email/);
+      assert.match(e.message, /Location \(city, state\)/);
+      assert.equal(/Connect this seller/.test(e.message), false);
+      return true;
+    },
+  );
+  assert.equal(seen.calls.length, 0);
+  assert.equal(db.sellers.get('ada').wbw_external_id, undefined);
+
+  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: '  ' });
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: true }), db, ENV, seen),
+    /Location \(city, state\)/,
+  );
+  db.sellers.set('ada', { name: 'ada', email: '', display_name: 'Ada Boots', location: 'Austin, TX' });
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: true }), db, ENV, seen),
+    /Add Email in Seller settings \(under Seller login\)/,
+  );
+  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: '', location: 'Austin, TX' });
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: true }), db, ENV, seen),
+    /Display name\*/,
+  );
+  assert.equal(seen.calls.length, 0);
+
+  db.sellers.set('ada', { name: 'ada', email: '', display_name: 'Ada Boots', location: '', wbw_external_id: '11111111-1111-4111-8111-111111111111' });
+  db.items.push(boot());
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [42], publish: false }), db, ENV, seen),
+    e => {
+      assert.match(e.message, /Email/);
+      assert.match(e.message, /Location \(city, state\)/);
+      assert.equal(/Connect this seller/.test(e.message), false);
+      return true;
+    },
+  );
+  assert.equal(seen.calls.length, 0);
+  assert.equal(db.itemPatches.length, 0);
+
+  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: 'Austin, TX' });
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: false }), db, ENV, seen),
+    /authorized/,
+  );
+  assert.equal(seen.calls.length, 0);
+});
+
+test('a WBW location rejection points back to Location (city, state), and refresh fills a blank one', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: 'Austin, TX' });
+  const rejected = mockFetch(() => jsonRes(400, { error: 'Enter the seller’s location, up to 200 characters.' }));
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: true }), db, ENV, rejected),
+    e => {
+      assert.match(e.message, /Enter the seller’s location/);
+      assert.match(e.message, /Location \(city, state\)/);
+      assert.match(e.message, /Seller settings/);
+      assert.equal(e.message.includes(KEY), false);
+      return true;
+    },
+  );
+  assert.equal(rejected.calls.length, 1);
+  assert.equal(db.sellers.get('ada').location, 'Austin, TX');
+
+  db.sellers.set('bea', {
+    name: 'bea', email: 'bea@shop.test', display_name: 'Bea Boots', location: '',
+    wbw_external_id: '22222222-2222-4222-8222-222222222222', wbw_username: 'old-handle',
+  });
+  const status = mockFetch(() => jsonRes(200, {
+    ok: true,
+    seller: { id: 'wbw-bea', username: '@bootwhisperer', location: 'Austin, TX', email: 'someone-else@wbw.test' },
+    wbwStatus: { signed_up: true, accepted: true, phone_verified: false, source: 'bootlister', checked_at: '2026-12-03T20:56:00.000Z' },
+  }));
+  const refreshed = await wbwApi(req('GET', admin, null, '?action=status&seller=bea'), db, ENV, status);
+  assert.equal(refreshed.seller.location, 'Austin, TX');
+  assert.equal(refreshed.seller.wbw_username, 'bootwhisperer');
+  assert.equal(refreshed.seller.email, 'bea@shop.test');
+  assert.equal(refreshed.seller.wbw_phone_verified, false);
+
+  const kept = sellerStatusPatch({
+    seller: { location: 'Nowhere', username: 'bootwhisperer' },
+    wbwStatus: { signed_up: true },
+  }, db.sellers.get('bea'));
+  db.sellers.set('bea', { ...db.sellers.get('bea'), location: 'El Paso, TX' });
+  const again = mockFetch(() => jsonRes(200, {
+    ok: true,
+    seller: { id: 'wbw-bea', username: 'bootwhisperer', location: 'Nowhere' },
+    wbwStatus: { signed_up: true, accepted: true, phone_verified: false, checked_at: '2026-12-03T21:00:00.000Z' },
+  }));
+  await wbwApi(req('GET', admin, null, '?action=status&seller=bea'), db, ENV, again);
+  assert.equal(db.sellers.get('bea').location, 'El Paso, TX');
+  assert.equal(db.sellers.get('bea').email, 'bea@shop.test');
+  assert.equal(db.sellers.get('bea').wbw_username, 'bootwhisperer');
+  assert.equal(kept.location, undefined);
 });
 
 test('payload fingerprint is stable across mapListing and Check items does not reshuffle photos', () => {

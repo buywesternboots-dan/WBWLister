@@ -112,6 +112,7 @@ export default function PublicIntakeForm() {
         <label>Seller’s display name<input required {...field('display_name', { autoComplete: 'off' })} /><small>The name buyers see on WBW.</small></label>
         <label>Ask: what username do you want?<input required {...field('username', { autoComplete: 'off', pattern: '[A-Za-z0-9_]{3,20}', autoCapitalize: 'none', spellCheck: false })} /><small>3 to 20 letters, numbers, or underscores.</small></label>
         <label>Seller’s email<input required type="email" data-private="" {...field('email', { autoComplete: 'off', autoCapitalize: 'none' })} /></label>
+        <label>Ask: where are you located?<input required {...field('location', { placeholder: 'City, state' })} /><small>City, state. 200 characters max.</small></label>
         <YesNo name="has_wbw_account" legend="Ask: do you already have a Western Boot World account?" form={form} set={set} required />
         {form.has_wbw_account === 'yes' && <p className="hint">No password needed. Link their existing WBW account.</p>}
         {form.has_wbw_account === 'no' && <label>Temporary WBW password (you pick it, tell the seller)<span className="pw">
@@ -135,7 +136,6 @@ export default function PublicIntakeForm() {
         </label>
         {preview && <img src={preview} alt="Profile preview" className="preview" />}
         <label>Ask: any other names you go by?<input {...field('aliases')} /><small>Aliases, comma-separated.</small></label>
-        <label>Ask: where are you located?<input {...field('location', { placeholder: 'City, state' })} /></label>
         <label>Ask: how would you describe yourself to buyers?<textarea rows="3" {...field('bio')} /><small>Bio. WBW allows 280 characters.</small></label>
         <label>Ask: what’s a fun fact about you?<input {...field('fun_fact')} /></label>
         <label>Seller’s phone<input data-private="" type="tel" {...field('phone', { autoComplete: 'off' })} /></label>

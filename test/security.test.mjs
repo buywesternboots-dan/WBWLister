@@ -33,7 +33,7 @@ test('an invite is one-time and hashed, and a password bumps the session version
   const bumped = applyPassword({ session_v: 3, invite_hash: 'abc' }, { salt: 's', hash: 'scrypt$x' });
   assert.equal(bumped.session_v, 4);
   assert.equal(bumped.invite_hash, null);
-  await assert.rejects(() => registerSeller([{ name: 'ada', email: 'ada@shop.test', phone: null }], { display_name: 'Ada', email: 'ada@shop.test', password: 'long-enough' }), /already on a seller/);
+  await assert.rejects(() => registerSeller([{ name: 'ada', email: 'ada@shop.test', phone: null }], { display_name: 'Ada', email: 'ada@shop.test', password: 'long-enough', location: 'Austin, TX' }), /already on a seller/);
 });
 
 test('sessions expire, old cookies are rejected, and a bad cookie is not a session', async () => {

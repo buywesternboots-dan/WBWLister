@@ -9,6 +9,7 @@ import { packCsvChunks } from '../lib/csv';
 import { exportFilename, toCsv } from '../lib/export';
 import { CHANNELS, post } from '../lib/crosspost';
 import { isExtensionShop, sellerFormState, sellerSavePayload } from '../lib/seller-links';
+import { missingConnectFlag, missingConnectLabels, requireSellerLocation } from '../lib/seller-connect';
 import { intakeLabel } from '../lib/intake';
 import { wbwSellerStatus } from '../lib/wbw-status';
 import { needsReview } from '../lib/wbw-result';
@@ -389,8 +390,12 @@ export default function Screen({ admin = false }) {
       load();
     } catch (e) { setErr(e.message); }
   };
-  const saveSeller = () => api('POST', sellerSavePayload(sellerForm, { rename_from: sellerForm.created_at && current?.name }), '', '/api/sellers')
-    .then(s => { setSellerForm(null); s.name === who ? loadSellers() : switchTo(s.name); }).catch(e => setErr(e.message));
+  const saveSeller = () => {
+    try { requireSellerLocation(sellerForm.location); }
+    catch (e) { return setErr(e.message); }
+    api('POST', sellerSavePayload(sellerForm, { rename_from: sellerForm.created_at && current?.name }), '', '/api/sellers')
+      .then(s => { setSellerForm(null); s.name === who ? loadSellers() : switchTo(s.name); }).catch(e => setErr(e.message));
+  };
   const saveIntake = body => {
     setErr(''); setIntakeBusy(true);
     api('POST', body, '', '/api/intake')
@@ -482,7 +487,10 @@ export default function Screen({ admin = false }) {
       <div className="who">
         {!admin ? <strong>{current?.display_name ?? who}</strong> : <>Seller: <select value={who} onChange={e => switchTo(e.target.value)}>
           {!current && <option value={who}>{who || 'Pick a seller…'}</option>}
-          {sellers.map(s => <option key={s.seller} value={s.seller}>{s.display_name ?? s.seller} — {s.active} items{s.review ? `, ${s.review} new` : ''}{s.intake ? `, ${intakeLabel(s.intake)}` : ''}</option>)}
+          {sellers.map(s => {
+            const gap = missingConnectLabels(s);
+            return <option key={s.seller} value={s.seller}>{s.display_name ?? s.seller} — {s.active} items{s.review ? `, ${s.review} new` : ''}{s.intake ? `, ${intakeLabel(s.intake)}` : ''}{gap.length ? ` — Missing info: ${gap.join(', ')}` : ''}</option>;
+          })}
         </select>
         {who && <button onClick={() => setSellerForm(sellerFormState(hasDetails ? current : { name: who, sync: 'off' }))}>{hasDetails ? 'Seller settings' : 'Set up seller'}</button>}
         {who && hasDetails && <button type="button" onClick={() => setIntakeOpen(true)}>Seller intake</button>}
@@ -511,6 +519,7 @@ export default function Screen({ admin = false }) {
       </details>}
       {admin && current?.intake && <p className={current.intake.done ? 'help line' : 'warn line'}>{intakeLabel(current.intake)}</p>}
       {admin && current?.name && <div className="wbw-seller-status-detail" data-wbw-status-detail><WbwStatusBadges status={current.wbw_status} where="detail" /></div>}
+      {admin && current?.name && missingConnectFlag(current) && <p className="err" data-missing-connect>{missingConnectFlag(current)}</p>}
       {admin && current?.name && <WbwApiPanel seller={current} selected={[...sel]} items={items} api={api} onSaved={() => { load(); loadSellers(); }} onShowItem={showItem} onRetryReady={fn => { retryWbw.current = fn; }} />}
       {admin && <IntakeSubmissions rows={packets} onChange={() => { loadPackets(); loadSellers(); }} busy={intakeBusy} setBusy={setIntakeBusy} setErr={setErr} />}
       {intakeOpen && current?.name && <IntakeForm seller={current} admin={admin} busy={intakeBusy} error={err} onSave={saveIntake} onClose={() => setIntakeOpen(false)} />}
@@ -521,15 +530,21 @@ export default function Screen({ admin = false }) {
       {admin && sellerForm && <div className="panel">
         <strong>{sellerForm.created_at ? 'Edit seller' : 'New seller'}</strong>
         {sellerForm.created_at && <WbwStatusBadges status={sellerForm.wbw_status || current?.wbw_status} where="detail" />}
+        {missingConnectFlag(sellerForm) && <p className="err" data-seller-missing>{missingConnectFlag(sellerForm)}</p>}
         <label>WBW seller name* (the WBW account these items attach to)<input value={sellerForm.name ?? ''} onChange={setForm('name')} /></label>
         <label>Display name*<input value={sellerForm.display_name ?? ''} onChange={setForm('display_name')} /></label>
+        <label>Location (city, state)<input required maxLength={200} placeholder="City, state" value={sellerForm.location ?? ''} onChange={setForm('location')} /></label>
         <label>Shop link (website, Poshmark, eBay, Facebook, or Depop)<input value={sellerForm.shop_link ?? ''} onChange={setForm('shop_link')} /></label>
         <h3>Seller login</h3>
         <small>{sellerForm.has_login ? 'This seller has a password. Setting a new one logs out their other sessions.' : 'This seller has no password yet. Set one here, or create an invite code they type on the sign-in page. Registration will not take over this seller.'}</small>
         <label>Email<input data-private="" value={sellerForm.email ?? ''} onChange={setForm('email')} /></label>
         <label>Phone<input data-private="" value={sellerForm.phone ?? ''} onChange={setForm('phone')} /></label>
         <label>Initial password<input data-private="" type="password" autoComplete="new-password" value={sellerForm.password ?? ''} onChange={setForm('password')} /></label>
-        <button type="button" onClick={() => api('POST', sellerSavePayload(sellerForm, { password: sellerForm.password || undefined, issue_invite: true, rename_from: sellerForm.created_at && current?.name }), '', '/api/sellers').then(s => { setInviteCode(s.invite); setSellerForm(sellerFormState({ ...s, password: '' })); }).catch(e => setErr(e.message))}>Create invite code</button>
+        <button type="button" onClick={() => {
+          try { requireSellerLocation(sellerForm.location); }
+          catch (e) { return setErr(e.message); }
+          api('POST', sellerSavePayload(sellerForm, { password: sellerForm.password || undefined, issue_invite: true, rename_from: sellerForm.created_at && current?.name }), '', '/api/sellers').then(s => { setInviteCode(s.invite); setSellerForm(sellerFormState({ ...s, password: '' })); }).catch(e => setErr(e.message));
+        }}>Create invite code</button>
         {inviteCode && <p data-private="" className="warn">Invite code, shown once: {inviteCode}. It expires in 7 days. They choose “Have an invite code?” on the sign-in page. Nothing is emailed.</p>}
         <details className="advanced">
           <summary>Advanced</summary>

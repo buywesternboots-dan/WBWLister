@@ -64,7 +64,7 @@ const authed = (url, token, bearer, method = 'GET', body) => new Request(url, {
 test('admin login, seller register and login by email and by phone, and a wrong password', async () => {
   const db = accounts();
   const emailReg = await registerResponse(post('http://localhost/api/register', {
-    display_name: 'Ada Boots', email: 'Ada@Shop.TEST', password: 'ada-secret',
+    display_name: 'Ada Boots', email: 'Ada@Shop.TEST', password: 'ada-secret', location: 'Austin, TX',
   }), db, ENV);
   assert.equal(emailReg.status, 200);
   const emailBody = await emailReg.json();
@@ -83,7 +83,7 @@ test('admin login, seller register and login by email and by phone, and a wrong 
   assert.equal(emailWrongBody.error.includes('wrong-password'), false);
 
   const phoneReg = await registerResponse(post('http://localhost/api/register', {
-    display_name: 'Bea Boots', phone: '(555) 222-3333', password: 'bea-secret',
+    display_name: 'Bea Boots', phone: '(555) 222-3333', password: 'bea-secret', location: 'El Paso, TX',
   }), db, ENV);
   assert.equal(phoneReg.status, 200);
   assert.equal((await phoneReg.json()).seller, 'bea-boots');
@@ -118,8 +118,8 @@ test('admin login, seller register and login by email and by phone, and a wrong 
 
 test('seller A cannot read or modify seller B through the items API', async () => {
   const dbAccounts = accounts();
-  const regA = await (await registerResponse(post('http://localhost/api/register', { display_name: 'Ada Boots', email: 'ada@shop.test', password: 'ada-secret' }), dbAccounts, ENV)).json();
-  const regB = await (await registerResponse(post('http://localhost/api/register', { display_name: 'Bea Boots', phone: '5553334444', password: 'bea-secret' }), dbAccounts, ENV)).json();
+  const regA = await (await registerResponse(post('http://localhost/api/register', { display_name: 'Ada Boots', email: 'ada@shop.test', password: 'ada-secret', location: 'Austin, TX' }), dbAccounts, ENV)).json();
+  const regB = await (await registerResponse(post('http://localhost/api/register', { display_name: 'Bea Boots', phone: '5553334444', password: 'bea-secret', location: 'El Paso, TX' }), dbAccounts, ENV)).json();
   const tokenA = (await (await loginResponse(post('http://localhost/api/login', { email: 'ada@shop.test', password: 'ada-secret' }), dbAccounts, ENV)).json()).token;
   const tokenB = (await (await loginResponse(post('http://localhost/api/login', { email: '5553334444', password: 'bea-secret' }), dbAccounts, ENV)).json()).token;
   const adminToken = (await (await loginResponse(post('http://localhost/api/login', { email: 'admin', password: 'staff-secret' }), dbAccounts, ENV)).json()).token;
