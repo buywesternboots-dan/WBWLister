@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { itemsResponse } from '../lib/items-api.js';
 import {
-  chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, pageOf, SEARCH_DEBOUNCE_MS, womenWideCheck,
+  chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, pageOf, SEARCH_DEBOUNCE_MS, selectAllIds,
+  selectionMatches, selectionWithin, womenWideCheck,
 } from '../lib/inventory-view.js';
 import { sessionToken } from '../lib/session.js';
 
@@ -82,7 +83,7 @@ test('sized for, boot type, and search narrow the same list the counts describe'
   assert.equal(inventoryView(base, { tab: 'sold', sizedFor: "Kids" }).tabCounts.unposted, 1);
 });
 
-test('group chips narrow rows and their counts, and select-all keeps the pre-chip ids', () => {
+test('group chips narrow rows and their counts; match ids stay the pre-chip list', () => {
   const open = inventoryView(base, { tab: 'sold' });
   assert.equal(open.sections[0].chipCounts.check, 1);
   assert.equal(open.sections[0].chipCounts.approved, 0);
@@ -138,6 +139,47 @@ test('pages are 50 rows and select-all ids cover every page', () => {
   assert.equal(pageForId(first.visibleRows, 999), 1);
   assert.equal(inventoryView(null).shown.length, 0);
   assert.equal(inventoryView(items, { query: '#50' }).matchIds.join(), '50');
+  assert.deepEqual(selectAllIds(first), first.visibleRows.map(i => i.id));
+  assert.equal(selectAllIds(first).length, 120);
+  assert.equal(selectAllIds(first).length > first.page.rows.length, true);
+});
+
+test('select-all ids are the rows filters leave visible, on every page', () => {
+  const items = [
+    row(1, { boot: 'boot', price: 100, created_at: '2026-01-01T00:00:00.000Z' }),
+    row(2, { boot: 'boot', price: null, created_at: '2026-02-01T00:00:00.000Z' }),
+    row(3, { boot: 'belt', price: 100, created_at: '2026-03-01T00:00:00.000Z' }),
+    row(4, { boot: 'belt', price: null, created_at: '2026-04-01T00:00:00.000Z' }),
+  ];
+  const open = inventoryView(items, { tab: 'review' });
+  assert.deepEqual(open.matchIds, [4, 3, 2, 1]);
+  assert.deepEqual(selectAllIds(open), [2, 1, 4, 3]);
+  const priced = inventoryView(items, { tab: 'review', chips: { boot: 'price' } });
+  assert.deepEqual(priced.matchIds, [4, 3, 2, 1]);
+  assert.deepEqual(priced.visibleRows.map(i => i.id), [2, 4, 3]);
+  assert.deepEqual(selectAllIds(priced), [2, 4, 3]);
+  assert.equal(selectionMatches(new Set(selectAllIds(priced)), selectAllIds(priced)), true);
+  assert.equal(selectionMatches(new Set(priced.matchIds), selectAllIds(priced)), false);
+  const hidden = selectionWithin(new Set([1, 2, 9]), selectAllIds(priced));
+  assert.deepEqual([...hidden], [2]);
+  assert.equal(selectionWithin(hidden, selectAllIds(priced)), hidden);
+  assert.equal(selectionMatches(new Set(), selectAllIds(priced)), false);
+  assert.equal(selectionWithin(new Set(), []).size, 0);
+
+  const many = Array.from({ length: 120 }, (_, n) => row(n + 1, { price: (n + 1) % 2 === 0 ? null : 100 }));
+  const page = inventoryView(many, { chips: { boot: 'price' }, page: 1 });
+  const ids = selectAllIds(page);
+  assert.equal(page.matchIds.length, 120);
+  assert.equal(ids.length, 60);
+  assert.equal(page.page.pages > 1, true);
+  assert.equal(page.page.rows.length, 50);
+  const onPage = new Set(page.page.rows.map(i => i.id));
+  assert.equal(ids.some(id => !onPage.has(id)), true);
+  assert.deepEqual(ids, page.visibleRows.map(i => i.id));
+  const searched = inventoryView(many, { query: '#120', type: 'boot', sizedFor: 'men' });
+  assert.deepEqual(selectAllIds(searched), [120]);
+  const dropped = selectionWithin(new Set([120, 119, 2]), selectAllIds(searched));
+  assert.deepEqual([...dropped], [120]);
 });
 
 test('Check: Women wide lists women with D or an E width, and a confirm removes the row', () => {
@@ -202,6 +244,12 @@ test('the screen loads every status once and filters locally', () => {
   assert.match(screen, /data-refresh/);
   assert.match(screen, /data-inventory-pager/);
   assert.match(screen, /data-select-all/);
+  assert.match(screen, /selectionMatches\(sel, selectIds\)/);
+  assert.match(screen, /new Set\(selectIds\)/);
+  assert.match(screen, /selectionWithin\(sel, selectIds\)/);
+  assert.match(screen, /if \(visibleSel !== sel\) setSel\(visibleSel\)/);
+  assert.match(screen, /All \$\{view\.visibleCount\} shown by your filters\$\{view\.page\.pages > 1 \? ', including other pages' : ''\}\./);
+  assert.doesNotMatch(screen, /Group filters do not change select all/);
   assert.doesNotMatch(screen, /sized_for=\$\{encodeURIComponent/);
   assert.doesNotMatch(screen, /\[tab, me\?\.seller, sizedFor, sizedReady\]/);
   assert.match(read('lib/wbw.js'), /status === 'all'/);
