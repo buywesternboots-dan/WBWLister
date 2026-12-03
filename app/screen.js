@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHOICES, displayWidth } from '../lib/vocab';
 import { needsCheck, REQUIRED } from '../lib/publish';
-import { chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, SEARCH_DEBOUNCE_MS } from '../lib/inventory-view';
+import { chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, SEARCH_DEBOUNCE_MS, selectAllIds, selectionMatches, selectionWithin } from '../lib/inventory-view';
 import { exportReadiness } from '../lib/readiness';
 import OptimizePanel from '../components/optimize-panel';
 import { packCsvChunks } from '../lib/csv';
@@ -163,6 +163,10 @@ export default function Screen({ admin = false }) {
     tabLabel: tab === 'unposted' ? "Didn't post" : tab === 'womenwide' ? 'Check: Women wide' : (TABS[tab] || tab),
   }), [items, tab, sizedFor, type, query, filter, page]);
   const shown = view.shown;
+  const selectIds = selectAllIds(view);
+  // Drop ids the filters just hid before paint, so a bulk action cannot reach them.
+  const visibleSel = selectionWithin(sel, selectIds);
+  if (visibleSel !== sel) setSel(visibleSel);
   const sizedCounts = loaded ? view.presenceCounts : null;
   const listCounts = loaded ? view.sizedCounts : null;
   const unpostedCount = loaded && sizedReady ? view.tabCounts.unposted : (Number(current?.unposted) || 0);
@@ -579,11 +583,9 @@ export default function Screen({ admin = false }) {
       </div>
 
       {loaded && sizedReady && shown.length > 0 && <div className="bar">
-        <label data-select-all><input type="checkbox" checked={sel.size > 0 && sel.size === shown.length}
-          onChange={() => setSel(sel.size === shown.length ? new Set() : new Set(shown.map(i => i.id)))} /> {sel.size} selected
-          <small data-select-all-scope>{view.visibleCount === shown.length
-            ? `All ${shown.length} in this tab${view.page.pages > 1 ? ', including other pages' : ''}.`
-            : `All ${shown.length} in this tab. Group filters do not change select all.`}</small></label>
+        <label data-select-all><input type="checkbox" checked={selectionMatches(sel, selectIds)}
+          onChange={() => setSel(selectionMatches(sel, selectIds) ? new Set() : new Set(selectIds))} /> {sel.size} selected
+          <small data-select-all-scope>{`All ${view.visibleCount} shown by your filters${view.page.pages > 1 ? ', including other pages' : ''}.`}</small></label>
         {sel.size > 0 && <>
           {live && <span className="adj">
             <input inputMode="decimal" placeholder="Lower by" value={adj.value} onChange={e => setAdj({ ...adj, value: e.target.value })} />
