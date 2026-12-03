@@ -9,6 +9,7 @@ export const maxDuration = 60;
 const db = {
   getSeller: wbw.getSeller,
   assignExternalSellerId: wbw.assignExternalSellerId,
+  clearExternalSellerId: wbw.clearExternalSellerId,
   saveSellerWbw: wbw.saveSellerWbw,
   getItemsByIds: wbw.getItemsByIds,
   saveItemWbw: wbw.saveItemWbw,

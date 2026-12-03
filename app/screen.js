@@ -11,6 +11,7 @@ import { CHANNELS, post } from '../lib/crosspost';
 import { isExtensionShop, sellerFormState, sellerSavePayload } from '../lib/seller-links';
 import { intakeLabel } from '../lib/intake';
 import { wbwSellerStatus } from '../lib/wbw-status';
+import { needsReview } from '../lib/wbw-result';
 import IntakeForm from '../components/intake-form';
 import { WBW_ACCOUNT_LABEL, WBW_ACCOUNT_URL } from '../lib/wbw-account';
 import IntakeSubmissions from '../components/intake-submissions';
@@ -655,9 +656,9 @@ export default function Screen({ admin = false }) {
             </div> : <div className="info" onClick={() => setEdit(i)}>
               <strong>{i.title || 'Untitled'}</strong>
               <small className="item-id" data-item-id-label>#{i.id}</small>
-              {tab === 'unposted' && <small data-unposted-reason>{i.wbw_publication_error || (i.wbw_needs_review ? 'needs review' : 'Did not post')}{i.wbw_status ? ` · ${i.wbw_status}` : ''}{(i.wbw_attempted_at || i.wbw_confirmed_at) ? ` · ${String(i.wbw_attempted_at || i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}</small>}
+              {tab === 'unposted' && <small data-unposted-reason>{i.wbw_publication_error || (needsReview(i) ? 'needs review' : 'Did not post')}{i.wbw_status ? ` · ${i.wbw_status}` : ''}{(i.wbw_attempted_at || i.wbw_confirmed_at) ? ` · ${String(i.wbw_attempted_at || i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}{i.wbw_payload_same ? ' · unchanged since last send' : ''}</small>}
               {tab === 'unposted' && admin && <span onClick={e => e.stopPropagation()}>
-                <button type="button" data-unposted-retry onClick={() => retryWbw.current(i.id)}>Retry</button>
+                {needsReview(i) ? <small data-wbw-reconcile>Reconcile on WBW</small> : <button type="button" data-unposted-retry onClick={() => retryWbw.current(i.id)}>Retry</button>}
                 <button type="button" data-unposted-dismiss onClick={() => dismissOne(i.id)}>Mark OK</button>
               </span>}
               {tab === 'womenwide' && admin && <span onClick={e => e.stopPropagation()}>
@@ -672,7 +673,7 @@ export default function Screen({ admin = false }) {
                 View on {{ facebook: 'Facebook', depop: 'Depop', poshmark: 'Poshmark', ebay: 'eBay' }[i.source] ?? i.source}</a>}
               {i.source === 'listperfectly' && <small>List Perfectly{i.markets ? ` · listed on ${i.markets}` : ''}</small>}
               {i.changed_at && <small className="warn">Changed at source — review before it goes back to WBW</small>}
-              {admin && (i.wbw_confirmed_at || i.wbw_needs_review) && <small data-wbw-confirmed>{i.wbw_needs_review ? 'WBW: needs review' : `WBW: ${i.wbw_status || 'confirmed'}`}{i.wbw_confirmed_at ? ` · last confirmed ${String(i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}{!i.wbw_needs_review && i.wbw_publication_error ? ` · ${i.wbw_publication_error}` : ''}{i.wbw_url ? <a className="src" href={i.wbw_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}> WBW listing</a> : null}</small>}
+              {admin && (i.wbw_confirmed_at || needsReview(i)) && <small data-wbw-confirmed>{needsReview(i) ? `WBW: ${i.wbw_publication_error || 'needs review'}` : `WBW: ${i.wbw_status || 'confirmed'}`}{i.wbw_confirmed_at ? ` · last confirmed ${String(i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}{!needsReview(i) && i.wbw_publication_error ? ` · ${i.wbw_publication_error}` : ''}{i.wbw_payload_same ? ' · unchanged since last send' : ''}{i.wbw_url ? <a className="src" href={i.wbw_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}> WBW listing</a> : null}</small>}
               <small className={ready.ready ? '' : 'warn'} data-export-ready>{ready.ready ? 'Ready for export' : `Export: ${ready.missing.join('; ')}`}</small>
               {i.opt_error && <small className="err">Optimization failed: {i.opt_error}</small>}
               {i.status === 'pending' && <small className="warn">Gone from the source — confirm sold, or it's marked sold in {daysLeft(i)} days</small>}

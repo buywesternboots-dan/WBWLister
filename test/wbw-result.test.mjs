@@ -4,7 +4,7 @@ import test from 'node:test';
 import { itemsResponse } from '../lib/items-api.js';
 import { sessionToken } from '../lib/session.js';
 import { searchMatch } from '../lib/vocab.js';
-import { didntPost, resultSummary } from '../lib/wbw-result.js';
+import { didntPost, needsReview, noteBatch, resultSummary } from '../lib/wbw-result.js';
 
 const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -128,4 +128,47 @@ test('only an admin can mark a Didn\'t post row OK', async () => {
   assert.equal(ok.status, 200);
   assert.equal(db.rows[0].wbw_publication_error, null);
   assert.equal(didntPost(db.rows[0]), false);
+});
+
+test('a rate limit or three conflicts stop the rest of a send', () => {
+  let state = noteBatch({ conflicts: 0 }, { kind: 'conflict', status: 409, message: 'needs review: held for reconciliation' });
+  assert.equal(state.stop, false);
+  assert.equal(state.conflicts, 1);
+  state = noteBatch(state, { kind: 'error', status: 503, message: 'WBW did not confirm the import. Safe to retry with the same ids.' });
+  assert.equal(state.stop, false);
+  assert.equal(state.conflicts, 0);
+  state = noteBatch(state, { kind: 'conflict', status: 409, message: 'needs review: held' });
+  state = noteBatch(state, { kind: 'conflict', status: 409, message: 'needs review: held' });
+  const third = noteBatch(state, { kind: 'conflict', status: 409, message: 'needs review: held' });
+  assert.equal(third.stop, true);
+  assert.equal(third.conflicts, 3);
+  assert.match(third.message, /already on WBW/);
+  assert.match(third.message, /not connected/);
+  assert.match(third.message, /not attempted/);
+  assert.equal(third.message.includes('409'), false);
+  const limited = noteBatch({ conflicts: 2 }, { kind: 'error', status: 429, message: 'WBW rate limit. Retry-After: 9. Try again later.' });
+  assert.equal(limited.stop, true);
+  assert.match(limited.message, /rate limit/i);
+  assert.match(limited.message, /not attempted/);
+  const skipped = noteBatch({ conflicts: 2 }, { kind: 'conflict', skipped: true, message: 'Reconcile on WBW' });
+  assert.equal(skipped.stop, false);
+  assert.equal(skipped.conflicts, 2);
+  assert.equal(needsReview({ wbw_needs_review: true }), true);
+  assert.equal(needsReview({ wbw_needs_review: 't' }), true);
+  assert.equal(needsReview({ wbw_needs_review: false }), false);
+});
+
+test('conflicts ask to reconcile on WBW and a matching send says it is unchanged', () => {
+  const screen = read('app/screen.js');
+  const panel = read('components/wbw-api-panel.js');
+  assert.match(screen, /Reconcile on WBW/);
+  assert.match(screen, /unchanged since last send/);
+  assert.match(screen, /needsReview/);
+  assert.match(panel, /Reconcile on WBW/);
+  assert.match(panel, /noteBatch/);
+  assert.match(panel, /data-wbw-connect-gap/);
+  assert.equal(/const RETRY = new Set\(\[[^\]]*conflict/.test(panel), false);
+  assert.match(read('lib/wbw.js'), /wbw_payload_fp text/);
+  assert.match(read('lib/wbw.js'), /wbw_payload_at timestamptz/);
+  assert.match(read('lib/wbw.js'), /wbw_payload_same/);
 });
