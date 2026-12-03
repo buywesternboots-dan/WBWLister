@@ -4,8 +4,10 @@ import { describe, it } from 'node:test';
 import { post } from '../lib/crosspost.js';
 import { CSV, exportFilename } from '../lib/export.js';
 import { altText } from '../lib/seo.js';
-import { displayWidth } from '../lib/vocab.js';
-import { enrich } from '../lib/wbw.js';
+import { itemsApi } from '../lib/items-api.js';
+import { sessionToken } from '../lib/session.js';
+import { brandName, findBrand, displayWidth } from '../lib/vocab.js';
+import { enrich, enrichFor, listingTextKept } from '../lib/wbw.js';
 
 const HEADERS = ['Photos', 'Listing title', 'Asking price', 'Brand', 'Sized for', 'Size', 'Size estimated', 'Condition', 'Width', 'Material type', 'Material / hide', 'Material specifics (cut)', 'Where made', 'Color', 'Keywords', 'Sole length', 'Sole width', 'Heel height', 'Shaft circumference', 'Shaft height', 'Sole', 'Heel', 'Toe', 'Description', 'WBW Seller Name'];
 
@@ -108,6 +110,73 @@ Asking price: $400
     assert.equal(quiet.heel_height, null);
     assert.equal(quiet.width, null);
     assert.equal(quiet.sized_for, 'Men');
+  });
+
+  it('keeps a custom brand as written and does not drop it on edit', async () => {
+    assert.equal(findBrand('Rancho Loco'), undefined);
+    assert.equal(findBrand('Vaquero Boots'), undefined);
+    assert.equal(brandName('Rancho Loco'), 'Rancho Loco');
+    assert.equal(brandName('Vaquero Boots'), 'Vaquero Boots');
+    assert.equal(brandName('  Vaquero Boots  '), 'Vaquero Boots');
+    assert.match(JSON.stringify({ brand: null }), /"brand":null/);
+    const secret = 'signing-secret';
+    const env = { NODE_ENV: 'production', ADMIN_PASSWORD: 'staff-secret', APP_PASSWORD: secret };
+    const token = await sessionToken('seller:ada', secret);
+    const seen = [];
+    const db = {
+      async getByIds() { return [{ id: 4452, seller: 'ada' }]; },
+      async updateItems(_seller, _ids, fields) { seen.push(fields); },
+    };
+    const call = body => itemsApi({
+      method: 'PATCH', url: 'http://localhost/api/items',
+      headers: { get(name) {
+        const key = String(name).toLowerCase();
+        if (key === 'x-auth') return token;
+        if (key === 'authorization') return 'Bearer ada';
+        return '';
+      } },
+      json: async () => body,
+    }, db, env);
+    await call({ ids: [4452], action: 'edit', brand: 'Rancho Loco', title: 'Vaquero Black', description: 'Keep this.' });
+    assert.equal(seen[0].brand, 'Rancho Loco');
+    assert.equal(seen[0].title, 'Vaquero Black');
+    assert.equal(seen[0].description, 'Keep this.');
+    await call({ ids: [4452], action: 'edit', brand: null, title: 'Vaquero Black', description: 'Keep this.' });
+    assert.equal(seen[1].brand, null);
+    const screen = readFileSync(new URL('../app/screen.js', import.meta.url), 'utf8');
+    const brandAt = screen.indexOf('data-brand-input');
+    assert.ok(brandAt > 0);
+    const brandBlock = screen.slice(brandAt, brandAt + 500);
+    assert.equal(brandBlock.includes('list='), false);
+    assert.equal(screen.includes('dl-brand'), false);
+    assert.match(screen, /if \(brandEl && brandEl\.value !== ''\) typed\.brand = brandEl\.value/);
+    assert.match(screen, /onBlur=\{e => onChange\(e\.target\.value\)\}/);
+  });
+
+  it('leaves the seller title and description unchanged when enrich is applied', () => {
+    const raw = { title: 'BJ boots 10-D', description: 'Nice BJ pair. Keep this.' };
+    const out = enrichFor(raw, { terms: 'BJ = Black Jack', defaults: 'sized_for = Women' });
+    assert.equal(out.brand, 'Black Jack');
+    assert.equal(out.width, 'D');
+    assert.equal(out.sized_for, 'Men');
+    assert.equal(out.title, raw.title);
+    assert.equal(out.description, raw.description);
+    const quiet = enrich({ title: 'Seller title', description: 'Width: D\nKeep this sentence.' });
+    assert.equal(quiet.title, 'Seller title');
+    assert.equal(quiet.description, 'Width: D\nKeep this sentence.');
+    assert.equal(quiet.width, 'D');
+    assert.equal(quiet.sized_for, 'Men');
+    const applied = listingTextKept({ ...quiet, enrich_v: 13 });
+    assert.equal(applied.title, undefined);
+    assert.equal(applied.description, undefined);
+    assert.equal(applied.sized_for, 'Men');
+    const stored = { title: quiet.title, description: quiet.description, ...applied };
+    assert.equal(stored.title, quiet.title);
+    assert.equal(stored.description, quiet.description);
+    const src = readFileSync(new URL('../lib/wbw.js', import.meta.url), 'utf8');
+    assert.match(src, /listingTextKept\(\{ \.\.\.e,/);
+    assert.match(src, /listingTextKept\(plan\.patch\)/);
+    assert.match(src, /ENRICH_V = 13/);
   });
 
   it('reads a trailing size, a width letter, shaft and calf measurements, and a place with a comma', () => {

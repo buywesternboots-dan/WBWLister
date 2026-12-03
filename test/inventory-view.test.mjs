@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { itemsResponse } from '../lib/items-api.js';
 import {
-  chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, pageOf, SEARCH_DEBOUNCE_MS,
+  chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, pageOf, SEARCH_DEBOUNCE_MS, womenWideCheck,
 } from '../lib/inventory-view.js';
 import { sessionToken } from '../lib/session.js';
 
@@ -138,6 +138,60 @@ test('pages are 50 rows and select-all ids cover every page', () => {
   assert.equal(pageForId(first.visibleRows, 999), 1);
   assert.equal(inventoryView(null).shown.length, 0);
   assert.equal(inventoryView(items, { query: '#50' }).matchIds.join(), '50');
+});
+
+test('Check: Women wide lists women with D or an E width, and a confirm removes the row', () => {
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'D' }), true);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'EE' }), true);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'EW' }), true);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: '3E' }), true);
+  assert.equal(womenWideCheck({ sized_for: "Women's", width: 'D' }), true);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'B' }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'A' }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'W' }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'wide' }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Men', width: 'D' }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Kids', width: 'D' }), false);
+  assert.equal(womenWideCheck({ sized_for: '', width: 'D' }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'D', women_wide_ok: true }), false);
+  assert.equal(womenWideCheck({ sized_for: 'Women', width: 'EE', women_wide_ok: 't' }), false);
+  const rows = [
+    row(1, { sized_for: 'Women', width: 'D', status: 'review' }),
+    row(2, { sized_for: 'Women', width: 'EE', status: 'published' }),
+    row(3, { sized_for: 'Men', width: 'D', status: 'review' }),
+    row(4, { sized_for: "Women's", width: 'EW', status: 'review' }),
+    row(5, { sized_for: 'Women', width: 'B', status: 'review' }),
+    row(6, { sized_for: 'Women', width: 'W', status: 'review' }),
+    row(7, { sized_for: 'Women', width: '3E', status: 'published', women_wide_ok: true }),
+  ];
+  const tab = inventoryView(rows, { tab: 'womenwide', tabLabel: 'Check: Women wide' });
+  assert.deepEqual(tab.shown.map(i => i.id), [4, 2, 1]);
+  assert.equal(tab.sections[0].label, 'Check: Women wide');
+  const review = inventoryView(rows, { tab: 'review' });
+  assert.deepEqual(review.shown.map(i => i.id), [6, 5, 4, 3, 1]);
+  assert.equal(review.tabCounts.womenwide, 3);
+  assert.equal(review.tabCounts.review, 5);
+  const published = inventoryView(rows, { tab: 'published' });
+  assert.deepEqual(published.shown.map(i => i.id), [7, 2]);
+  assert.equal(published.tabCounts.womenwide, 3);
+  const screen = read('app/screen.js');
+  assert.match(screen, /\{admin && <button type="button" data-womenwide-tab/);
+  assert.match(screen, /Check: Women wide/);
+  assert.match(screen, /data-womenwide-count/);
+  assert.match(screen, /data-womenwide-ok/);
+  assert.match(screen, /Looks right/);
+  assert.match(screen, /women-wide-ok/);
+  assert.match(screen, /No women's wide widths to check\./);
+  assert.match(screen, /data-sized-for-select/);
+  assert.match(screen, /<option value="">Select…<\/option><option value="Men">Men<\/option><option value="Women">Women<\/option><option value="Kids">Kids<\/option>/);
+  assert.equal(screen.includes('dl-sized_for'), false);
+  assert.match(screen, /list=\{CHOICES\[f\] && `dl-\$\{f\}`\}/);
+  assert.match(read('lib/wbw.js'), /women_wide_ok boolean not null default false/);
+  const confirm = read('lib/wbw.js');
+  const fn = confirm.slice(confirm.indexOf('export async function confirmWomenWide'), confirm.indexOf('export async function saveItemWbw'));
+  assert.match(fn, /women_wide_ok = true/);
+  assert.equal(fn.includes('title'), false);
+  assert.equal(fn.includes('description'), false);
 });
 
 test('the screen loads every status once and filters locally', () => {

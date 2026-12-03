@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { planItemCheck, resolveCheck, summarizeChecks } from '../lib/check-items.js';
+import { womenWideCheck } from '../lib/inventory-view.js';
 import { itemsApi } from '../lib/items-api.js';
 import { aiConfigured, readInsideLabels } from '../lib/label-ai.js';
 import { parseLabelAnswer, parseLabelStamp } from '../lib/label-stamp.js';
@@ -39,7 +40,7 @@ describe('Dunagan listings', () => {
   const expect = {
     4459: { size: '14', width: 'D', sized_for: 'Men', shaft_height: '13' },
     4456: { size: '12.5', width: 'EE', sized_for: 'Men', heel_height: '1.125' },
-    4452: { size: '12', width: 'D', sole_length: '13', sole_width: '4' },
+    4452: { size: '12', width: 'D', sized_for: 'Men', sole_length: '13', sole_width: '4' },
     4441: { size: '7', width: 'A', sized_for: 'Women', shaft_height: '12', shaft_circ: '14.5', sole_length: '11', sole_width: '3.5' },
     4440: { size: '9.5', width: 'D', sized_for: 'Men', sole_length: '11.5', sole_width: '3.75', shaft_height: '14', shaft_circ: '15.5' },
     4430: { size: '7', width: 'B', sized_for: 'Women', shaft_height: '11' },
@@ -118,9 +119,62 @@ describe('Dunagan listings', () => {
     assert.equal(imported.sole_length, '13');
     assert.equal(imported.sole_width, '4');
     assert.equal(imported.sized_for, 'Women');
+    assert.equal(imported.title, 'Dan Post Milwaukee 8.5-EW Boots');
+    assert.match(imported.description, /Ladies/);
     assert.ok(imported.guessed.includes('width'));
     assert.ok(imported.guessed.includes('sole_length'));
     assert.equal(displayWidth('EW'), 'EW');
+  });
+
+  it('sets men for a D width the listing never calls women or kids', () => {
+    const item = row(4452);
+    const plan = planItemCheck(item, { defaults: 'sized_for = Women' });
+    assert.equal(plan.would.width, 'D');
+    assert.equal(plan.would.sized_for, 'Men');
+    assert.equal(plan.patch.title, undefined);
+    assert.equal(plan.patch.description, undefined);
+    const applied = { ...item, ...plan.patch };
+    assert.equal(applied.title, item.title);
+    assert.equal(applied.description, item.description);
+    assert.equal(applied.sized_for, 'Men');
+    assert.equal(womenWideCheck(applied), false);
+    const stored = planItemCheck(row(4452, { sized_for: 'Women', width: 'D' }), { defaults: 'sized_for = Women' });
+    assert.equal(stored.would.sized_for, 'Men');
+    assert.equal(stored.patch.sized_for, 'Men');
+    const verified = planItemCheck(row(4452, { sized_for: 'Women', width: 'D', verified: ['sized_for'] }), { defaults: 'sized_for = Women' });
+    assert.equal(verified.would.sized_for, undefined);
+    assert.equal(verified.patch.sized_for, undefined);
+    assert.equal(verified.patch.title, undefined);
+    const ee = planItemCheck({
+      id: 3, title: 'Justin boots 10-EE', description: 'Nice pair.',
+      width: 'EE', sized_for: 'Women', size: '10', verified: [], guessed: [],
+    }, { defaults: 'sized_for = Women' });
+    assert.equal(ee.would.sized_for, undefined);
+    assert.equal(ee.patch.title, undefined);
+    assert.equal(ee.patch.description, undefined);
+    const women = enrich({ title: "Women's Lucchese 9-D", description: '' });
+    assert.equal(women.sized_for, 'Women');
+    assert.equal(women.width, 'D');
+    assert.equal(womenWideCheck({ sized_for: women.sized_for, width: women.width }), true);
+  });
+
+  it('sets men when a silent listing’s label reads D', () => {
+    const item = { id: 1, title: 'Lucchese boots', description: 'Nice pair.', size: '', width: '', sized_for: '', verified: [], guessed: [], seller: 'ada' };
+    const plan = planItemCheck(item, { defaults: 'sized_for = Women' }, { size: '10.5', width: 'D' });
+    assert.equal(plan.would.width, 'D');
+    assert.equal(plan.would.sized_for, 'Men');
+    assert.equal(plan.changes.width.ai, true);
+    assert.ok(plan.patch.guessed.includes('width'));
+    assert.equal(plan.patch.guessed.includes('sized_for'), false);
+    assert.equal(plan.patch.title, undefined);
+    assert.equal(plan.patch.description, undefined);
+    const applied = { ...item, ...plan.patch };
+    assert.equal(applied.title, item.title);
+    assert.equal(applied.description, item.description);
+    assert.equal(womenWideCheck(applied), false);
+    const wide = planItemCheck(item, { defaults: 'sized_for = Women' }, { size: '10.5', width: 'EE' });
+    assert.equal(wide.would.width, 'EE');
+    assert.equal(wide.would.sized_for, undefined);
   });
 });
 

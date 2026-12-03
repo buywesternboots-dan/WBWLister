@@ -20,6 +20,7 @@ const db = {
   approveItems: wbw.approveItems,
   setStatus: wbw.setStatus,
   dismissUnposted: wbw.dismissUnposted,
+  confirmWomenWide: wbw.confirmWomenWide,
   proposeOptimization: wbw.proposeOptimization,
   backfillOptimization: wbw.backfillOptimization,
   reparseSizes: wbw.reparseSizes,
