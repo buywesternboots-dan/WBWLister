@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { itemsResponse } from '../lib/items-api.js';
-import { applyOptimization, cleanText, copyNames, editProposal, importOriginal, optimize, sourceRefreshPlan, structureVariant } from '../lib/optimize.js';
+import { applyOptimization, cleanText, copyNames, editProposal, enhanceListing, importOriginal, optimize, sourceRefreshPlan, structureVariant } from '../lib/optimize.js';
 import { CSV, exportRecord, toCsv } from '../lib/export.js';
 import { assertReferencePost, matchReferences, parseReferenceTable, referenceFromFields, REFERENCE_LIMITS, REFERENCE_NOTE } from '../lib/references.js';
 import { altText, fileName, photoUrl, withXmp } from '../lib/seo.js';
 import { sessionToken } from '../lib/session.js';
 import { possessive } from '../lib/facts.js';
+import { bundledDirectory } from '../lib/wbw-ref.js';
+import { exactMaker } from '../lib/maker-note.js';
 import { needsCheck, reviewAfterApply } from '../lib/publish.js';
 import { displayWidth } from '../lib/vocab.js';
 
@@ -138,6 +140,79 @@ describe('factual optimization', () => {
   });
 });
 
+describe('enhance instead of rewrite', () => {
+  const pair = (id, over = {}) => ({
+    id, title: 'Tony Lama boots', description: 'Worn some.', brand: 'Tony Lama',
+    width: 'D', heel_height: '1.5', sole_length: '11', boot: 'boot',
+    verified: ['brand', 'width', 'heel_height', 'sole_length'], guessed: [],
+    ...over,
+  });
+
+  it('keeps the title and the original description as a prefix, and a second run does not stack', () => {
+    const item = pair(3);
+    const first = enhanceListing(item);
+    assert.equal(first.title, item.title);
+    assert.equal(first.description.slice(0, item.description.length), item.description);
+    assert.equal(first.description.startsWith(`${item.description}\n\n`), true);
+    assert.match(first.block, /D/);
+    assert.match(first.block, /11/);
+    assert.match(first.block, /1\.5/);
+    const stored = { ...item, description: first.description, opt_applied: { enhance_block: first.block } };
+    const again = enhanceListing(stored);
+    assert.equal(again.title, item.title);
+    assert.equal(again.description, first.description);
+    assert.equal(again.block, first.block);
+    assert.equal(again.description.split(first.block).length, 2);
+    const prepared = optimize(item, []);
+    const applied = applyOptimization(item, prepared, { now: '2026-11-07T00:00:00.000Z' });
+    assert.equal(applied.title, item.title);
+    assert.equal(applied.description.slice(0, item.description.length), item.description);
+    const second = applyOptimization(
+      { ...item, description: applied.description, opt_applied: applied.opt_applied, opt_original: applied.opt_original },
+      { proposal: applied.opt_proposal, original: applied.opt_original },
+      { now: '2026-11-07T00:00:00.000Z' },
+    );
+    assert.equal(second.title, item.title);
+    assert.equal(second.description, applied.description);
+    const changed = enhanceListing({ ...stored, sole_length: '12' });
+    assert.equal(changed.title, item.title);
+    assert.equal(changed.description.slice(0, item.description.length), item.description);
+    assert.equal(changed.description.includes(first.block), false);
+    assert.match(changed.block, /12/);
+    assert.equal(changed.description.split('\n\n').length, 2);
+  });
+
+  it('words the same brand differently for two listings and skips facts already written', () => {
+    const a = enhanceListing(pair(1));
+    const b = enhanceListing(pair(2));
+    assert.equal(a.title, b.title);
+    assert.notEqual(a.block, b.block);
+    assert.equal(a.description.startsWith('Worn some.'), true);
+    assert.equal(b.description.startsWith('Worn some.'), true);
+    const dup = enhanceListing(pair(4, {
+      description: 'Width D. Sole length 11 in. Heel height 1.5 in. Worn some.',
+    }));
+    assert.equal(dup.title, 'Tony Lama boots');
+    assert.equal(dup.description.slice(0, dup.base.length), dup.base);
+    assert.equal(/width d/i.test(dup.block), false);
+    assert.equal(dup.block.includes('11'), false);
+    assert.equal(dup.block.includes('1.5'), false);
+    assert.equal(dup.base, 'Width D. Sole length 11 in. Heel height 1.5 in. Worn some.');
+    const maker = exactMaker('Lucchese', bundledDirectory().makers);
+    const withPlace = enhanceListing({
+      id: 8, title: 'Lucchese boots', description: 'Worn some.', brand: 'Lucchese', width: 'D',
+      verified: ['brand', 'width'], boot: 'boot', guessed: [],
+    }, { directory: bundledDirectory().makers });
+    assert.match(withPlace.block, /Lucchese/);
+    assert.match(withPlace.block, new RegExp(maker.location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    const already = enhanceListing({
+      id: 8, title: 'Lucchese boots', description: `Worn some. ${maker.location}.`, brand: 'Lucchese', width: 'D',
+      verified: ['brand', 'width'], boot: 'boot', guessed: [],
+    }, { directory: bundledDirectory().makers });
+    assert.equal(already.block.includes(maker.location), false);
+  });
+});
+
 describe('photo copy names', () => {
   it('makes unique descriptive names without renaming stored or source files', () => {
     const item = boot();
@@ -227,11 +302,12 @@ describe('approved export mapping', () => {
     assert.deepEqual(item.photos, boot().photos);
     const live = { ...item, ...applied };
     const row = exportRecord(live, ctx);
-    assert.equal(row.title, applied.title);
-    assert.match(row.title, /AAA/);
+    assert.equal(applied.title, item.title);
+    assert.equal(row.title, item.title);
     assert.equal(row.title.includes(' A '), false);
     assert.equal(row.width, 'A');
     assert.equal(row.description, applied.description);
+    assert.equal(applied.description.slice(0, item.description.length), item.description);
     assert.match(row.photos[0], new RegExp(`${applied.opt_applied.images[0].file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
     assert.equal(row.alts[0], applied.opt_applied.images[0].alt);
     assert.equal(row.photos[0], photoUrl(ctx.origin, live, 1));

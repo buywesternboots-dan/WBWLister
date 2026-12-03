@@ -325,24 +325,27 @@ export default function Screen({ admin = false }) {
       .then(r => {
         if (r.item) setItems(list => list.map(x => x.id === r.item.id ? { ...x, ...r.item } : x));
         const p = asObj(r.proposal) || asObj(r.item?.opt_proposal);
-        setOptNote({ id: i.id, text: p?.optimized_title
-          ? 'Optimized title and description are under this listing. The seller’s title and description were not changed.'
-          : 'Not enough stored facts for a separate optimized title. The original text was left as it is.' });
+        setOptNote({ id: i.id, text: p?.enhance_block
+          ? 'The addition is under this listing. The title is unchanged, and the original description is not edited.'
+          : 'Nothing to add. The title and description were left as they are.' });
       })
       .catch(e => { setErr(e.message); setOptNote({ id: i.id, text: e.message }); })
       .finally(() => setOptBusy(false));
   };
-  const saveOpt = (i, title, description) => {
+  const saveOpt = (i, block) => {
     setOptBusy(true);
-    api('PATCH', { ids: [i.id], action: 'optimize-edit', title, description })
+    api('PATCH', { ids: [i.id], action: 'optimize-edit', enhance_block: block })
       .then(r => { if (r.item) setItems(list => list.map(x => x.id === r.item.id ? { ...x, ...r.item } : x)); })
       .catch(e => setErr(e.message))
       .finally(() => setOptBusy(false));
   };
-  const applyOpt = (i, title, description) => {
-    if (!confirm('Save this optimized suggestion beside the listing? The seller’s title and description stay as they are.')) return;
+  const applyOpt = (i, block) => {
+    const msg = String(block ?? '').trim()
+      ? 'Add this to the end of the description? The title stays as written, and the description above this addition is not changed.'
+      : 'Remove the added ending? The title and the rest of the description stay as written.';
+    if (!confirm(msg)) return;
     setOptBusy(true);
-    api('PATCH', { ids: [i.id], action: 'optimize-apply', title, description })
+    api('PATCH', { ids: [i.id], action: 'optimize-apply', enhance_block: block })
       .then(r => { if (r.item) setItems(list => list.map(x => x.id === r.item.id ? { ...x, ...r.item } : x)); })
       .catch(e => setErr(e.message))
       .finally(() => setOptBusy(false));
@@ -679,9 +682,8 @@ export default function Screen({ admin = false }) {
               {i.price_flag && <small className={i.price_flag.direction === 'high' ? 'err' : 'warn'} data-price-flag>Price {i.price_flag.direction} vs {i.price_flag.label}: median ${Number(i.price_flag.median).toFixed(2)} (n={i.price_flag.count}). Price was not changed.</small>}
               {maker?.name && <div className="brand-details" data-brand-details><strong>Brand details</strong> {maker.name}{maker.location && maker.location.toLowerCase() !== 'location not documented' ? ` · ${maker.location}` : ''}{maker.blurb ? ` · ${maker.blurb}` : ''}</div>}
               {styleHit && <small data-style-match>Exact style {styleHit.style_number}</small>}
-              {(proposal?.optimized_title || proposal?.optimized_description) && <div className="optimized" data-optimized>
-                <label>Optimized title<textarea readOnly rows="2" value={proposal.optimized_title || ''} /></label>
-                <label>Optimized description<textarea readOnly rows="3" value={proposal.optimized_description || ''} /></label>
+              {proposal?.enhance_block && <div className="optimized" data-optimize-append>
+                <label>Added at the end of the description<textarea readOnly rows="3" value={proposal.enhance_block} /></label>
               </div>}
               {optNote?.id === i.id && <small data-optimize-status>{optNote.text}</small>}
               {Array.isArray(i.photo_codes) && i.photo_codes.length > 0 && <small className="warn">From photos, not verified: {i.photo_codes.map(c => `${c.text} (${c.type}, photo ${c.photo})`).join('; ')}</small>}
@@ -699,7 +701,7 @@ export default function Screen({ admin = false }) {
               </span>
             </div>}
             {i.opt_proposal && <OptimizePanel item={items.find(x => x.id === i.id) ?? i} proposal={i.opt_proposal} busy={optBusy}
-              onPrepare={() => prepareOpt(i)} onSave={(title, description) => saveOpt(i, title, description)} onApply={(title, description) => applyOpt(i, title, description)}
+              onPrepare={() => prepareOpt(i)} onSave={block => saveOpt(i, block)} onApply={block => applyOpt(i, block)}
               onMakerNote={mode => api('PATCH', { ids: [i.id], action: 'maker-note', mode }).then(r => { if (r.item) setItems(list => list.map(x => x.id === r.item.id ? { ...x, ...r.item } : x)); }).catch(e => setErr(e.message))}
               onKeepStyle={url => api('PATCH', { ids: [i.id], action: 'style-candidate', record_url: url }).then(r => { if (r.item) setItems(list => list.map(x => x.id === r.item.id ? { ...x, ...r.item } : x)); }).catch(e => setErr(e.message))}
               onAdd={body => api('POST', body, '', '/api/references').then(() => prepareOpt(i)).catch(e => setErr(e.message))} />}
