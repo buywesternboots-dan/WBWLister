@@ -8,20 +8,15 @@ const obj = v => {
   return v;
 };
 
-// Original against the draft. Apply is the only write of title and description.
-export default function OptimizePanel({ item, proposal, title, description, busy, onPrepare, onSave, onApply, onAdd, onKeepStyle, onMakerNote }) {
+// Preview the addition. Save writes the original description plus this block, and does not change the title.
+export default function OptimizePanel({ item, proposal, block, busy, onPrepare, onSave, onApply, onAdd, onKeepStyle, onMakerNote }) {
   const p = obj(proposal) ?? {};
   const original = obj(item.opt_original) ?? { title: item.title ?? '', description: item.description ?? '' };
   const first = obj(original.first);
-  const optTitle = title ?? p.optimized_title ?? '';
-  const optDesc = description ?? p.optimized_description ?? '';
-  const [draftTitle, setDraftTitle] = useState(optTitle);
-  const [draftDescription, setDraftDescription] = useState(optDesc);
-  const seed = `${optTitle}\n${optDesc}`;
-  useEffect(() => {
-    setDraftTitle(optTitle);
-    setDraftDescription(optDesc);
-  }, [seed]);
+  const addition = block ?? p.enhance_block ?? '';
+  const kept = p.enhance_base ?? original.description ?? item.description ?? '';
+  const [draftBlock, setDraftBlock] = useState(addition);
+  useEffect(() => { setDraftBlock(addition); }, [addition]);
   const [ref, setRef] = useState({ maker: item.brand ?? '', model: '', status: 'candidate', provenance: '', notes: '' });
   const set = k => e => setRef({ ...ref, [k]: e.target.value });
   return <div className="opt" data-optimize-panel>
@@ -30,15 +25,14 @@ export default function OptimizePanel({ item, proposal, title, description, busy
     {first && (first.description !== original.description || first.title !== original.title) && <small>The first import is kept. The text below is the latest source copy.</small>}
     <small>{p.width_note}</small>
     <div className="compare">
-      <label>Original title
-        <textarea readOnly rows="3" data-original-title value={original.title ?? ''} /></label>
-      <label>Optimized title
-        <textarea rows="3" data-proposed-title data-optimized-title value={draftTitle} onChange={e => setDraftTitle(e.target.value)} /></label>
-      <label>Original description
-        <textarea readOnly rows="8" data-original-description value={original.description ?? ''} /></label>
-      <label>Optimized description
-        <textarea rows="8" data-proposed-description data-optimized-description value={draftDescription} onChange={e => setDraftDescription(e.target.value)} /></label>
+      <label>Title (unchanged)
+        <textarea readOnly rows="2" data-original-title value={item.title ?? original.title ?? ''} /></label>
+      <label>Description (unchanged above the addition)
+        <textarea readOnly rows="8" data-original-description value={kept} /></label>
+      <label>Added at the end
+        <textarea rows="6" data-enhance-block data-proposed-description value={draftBlock} onChange={e => setDraftBlock(e.target.value)} /></label>
     </div>
+    <small>Save adds only this text to the end. The title stays as written. Running Optimize again replaces this addition instead of stacking another one.</small>
     {p.maker?.name && <div data-brand-details data-maker-directory><strong>Brand details</strong> {p.maker.name}{p.maker.location && !/location not documented/i.test(p.maker.location) ? ` · ${p.maker.location}` : ''}{p.maker.blurb ? ` · ${p.maker.blurb}` : ''}{p.maker.url ? ` · ${p.maker.url}` : ''}</div>}
     {p.maker_note && item.description === `${original.description ?? ''}${original.description ? '\n\n' : ''}${p.maker_note}` && <div data-maker-note>
       <small>A maker note was added after the imported description. The imported text is unchanged above it.</small>
@@ -68,8 +62,8 @@ export default function OptimizePanel({ item, proposal, title, description, busy
     <small>{p.portable?.note}</small>
     <span>
       <button type="button" data-prepare-optimize disabled={busy} onClick={onPrepare}>Prepare again</button>
-      <button type="button" disabled={busy} onClick={() => onSave(draftTitle, draftDescription)}>Save draft</button>
-      <button type="button" className="primary" data-apply-optimize disabled={busy} onClick={() => onApply(draftTitle, draftDescription)}>Save suggestion</button>
+      <button type="button" disabled={busy} onClick={() => onSave(draftBlock)}>Save draft</button>
+      <button type="button" className="primary" data-apply-optimize disabled={busy || (!String(draftBlock).trim() && !String(p.enhance_block || '').trim())} onClick={() => onApply(draftBlock)}>Save suggestion</button>
     </span>
     <form onSubmit={e => { e.preventDefault(); onAdd(ref); }} className="panel">
       <h3>Maker / model note</h3>

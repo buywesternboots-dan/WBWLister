@@ -35,8 +35,8 @@ test('import optimization proposes copy and keeps the imported fields', () => {
   assert.equal(row.seo_title, fields.opt_applied.seo_title);
   assert.equal(row.seo_description, fields.opt_applied.seo_description);
   const manual = applyOptimization(live, { original: fields.opt_original, proposal: fields.opt_proposal }, { now: '2026-11-09T00:00:00.000Z' });
-  assert.equal(manual.title, fields.opt_proposal.title);
-  assert.notEqual(manual.title, item.title);
+  assert.equal(manual.title, item.title);
+  assert.equal(manual.description.slice(0, item.description.length), item.description);
 });
 
 test('the same source hash does not rewrite and a changed source regenerates', () => {
