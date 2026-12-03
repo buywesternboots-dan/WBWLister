@@ -76,6 +76,26 @@ test('similar boots from every seller form one group, and the flag has no other 
   assert.match(fn, /seller = \$\{seller\} and status/);
 });
 
+test('a zero or missing price is not a flag and does not pull other prices', () => {
+  assert.equal(askingPrice({ price: 0 }), null);
+  assert.equal(askingPrice({ price: '0.00' }), null);
+  assert.equal(askingPrice({ price: '' }), null);
+  const skewed = [
+    ...Array.from({ length: 5 }, (_, i) => row(i + 1, 'Justin', '1', 0)),
+    row(9, 'Justin', '1', 100),
+  ];
+  assert.equal(priceFlags(skewed).size, 0);
+  const normals = [
+    ...Array.from({ length: 6 }, (_, i) => row(i + 1, 'Justin', '1', 100)),
+    ...Array.from({ length: 4 }, (_, i) => row(20 + i, 'Justin', '1', 0)),
+    { id: 30, brand: 'Justin', id_text: '1', price: null },
+  ];
+  const flags = priceFlags(normals);
+  assert.equal(flags.size, 0);
+  assert.equal(flags.has('30'), false);
+  assert.equal(flags.has('20'), false);
+});
+
 test('a different brand is not pulled into the group', () => {
   const items = [
     ...Array.from({ length: 6 }, (_, i) => row(i + 1, 'Lucchese', '1', 100)),

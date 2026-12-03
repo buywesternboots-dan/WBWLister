@@ -232,6 +232,31 @@ export default function Screen({ admin = false }) {
       load();
     } catch (e) { setRunState(null); setErr(e.message); }
   };
+  const checkItems = async (all) => {
+    setErr('');
+    try {
+      const preview = await api('PATCH', { action: 'check-items', preview: true, ...(all ? { all: true } : {}) });
+      const edit = preview.changes || 0, flagged = preview.flagged || 0;
+      if (!preview.diffs && !preview.labels) { setRunState({ label: all ? 'Nothing to check. Listings already have these fields.' : 'Nothing to check for this seller.' }); return; }
+      const scope = all ? 'every seller' : 'this seller';
+      const heldNote = flagged ? `${flagged} of them are already on WBW and will be flagged for review instead of edited. ` : '';
+      const labels = preview.labels ? `${preview.labels} still missing a size or width; inside-label photos will be read when Cloudflare AI is set. ` : '';
+      const msg = `${preview.diffs || 0} listings for ${scope} would change (${preview.width || 0} widths, ${preview.size || 0} sizes, ${preview.sized_for || 0} size categories, ${preview.measurements || 0} measurements). ${heldNote}${labels}Nothing is published or sent to WBW. Apply${flagged ? ` the other ${edit}` : ''}?`;
+      if (!confirm(msg)) return;
+      let cursor = 0, changed = 0, held = 0, seen = 0;
+      const total = preview.items || 0;
+      setRun({ label: 'Checking items', done: 0, total, busy: true });
+      for (;;) {
+        const r = await api('PATCH', { action: 'check-items', apply: true, cursor, limit: 25, ...(all ? { all: true } : {}) });
+        changed += r.changed || 0; held += r.flagged || 0; seen += r.scanned || 0;
+        setRun({ done: seen, total, busy: true });
+        if (!r.scanned || !r.more) break;
+        cursor = r.next;
+      }
+      setRunState({ label: `Check items: ${changed} updated, ${held} on WBW flagged for review. Nothing was published.` });
+      load();
+    } catch (e) { setRunState(null); setErr(e.message); }
+  };
   const bulk = body => act({ ids: [...sel], ...body });
   const toggle = id => setSel(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const lower = () => { const v = Number(adj.value); if (v > 0) bulk({ action: 'price', [adj.unit === '%' ? 'percent' : 'amount']: v }); };
@@ -431,6 +456,8 @@ export default function Screen({ admin = false }) {
         {admin && who && <button type="button" onClick={() => act({ action: 'optimize-backfill' })}>Optimize existing</button>}
         {admin && who && <button type="button" disabled={run?.busy} onClick={() => reparseSizes(false)}>Re-read sizes</button>}
         {admin && who && <button type="button" disabled={run?.busy} onClick={() => reparseSizes(true)}>Re-read every seller</button>}
+        {admin && who && <button type="button" disabled={run?.busy} onClick={() => checkItems(false)}>Check items</button>}
+        {admin && who && <button type="button" disabled={run?.busy} onClick={() => checkItems(true)}>Check every seller</button>}
         {admin && who && <button type="button" data-amcaso disabled={run?.busy} onClick={() => {
           const ids = sel.size ? [...sel] : shown.map(i => i.id);
           if (!ids.length) return setErr('Nothing to run AMCASO WBW on.');

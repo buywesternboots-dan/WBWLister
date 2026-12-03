@@ -27,6 +27,18 @@ describe('hyphenated and separated widths', () => {
     ['9 AAA', '9', 'AAA'],
     ['9 double A', '9', 'AA'],
     ['10 4E', '10', '4E'],
+    ['10 3E', '10', '3E'],
+    ['10 EEE', '10', 'EEE'],
+    ['10 E', '10', 'E'],
+    ['8 C', '8', 'C'],
+    ['11 Narrow', '11', 'N'],
+    ['10 extra wide', '10', 'EW'],
+    ['8.5-EW', '8.5', 'EW'],
+    ['8.5 EW', '8.5', 'EW'],
+    ['8.5EW', '8.5', 'EW'],
+    ['8.5-E', '8.5', 'E'],
+    ['10.5 (D)', '10.5', 'D'],
+    ['7.5-8 (D)', '7.5', 'D'],
     ['6F', '6', 'F'],
     ['9.5EE (wide)', '9.5', 'EE'],
   ];
@@ -50,6 +62,11 @@ describe('hyphenated and separated widths', () => {
   it('reads Width: Wide and Width: W', () => {
     assert.equal(normWidth('Wide'), 'W');
     assert.equal(normWidth('W'), 'W');
+    assert.equal(normWidth('EW'), 'EW');
+    assert.equal(normWidth('extra wide'), 'EW');
+    assert.notEqual(normWidth('EW'), 'E');
+    assert.notEqual(normWidth('EW'), 'EE');
+    assert.notEqual(normWidth('EW'), 'EEE');
     assert.equal(enrich({ title: 'Boots', description: 'Width: Wide' }).width, 'W');
     assert.equal(enrich({ title: 'Boots', description: 'Width: W' }).width, 'W');
     assert.equal(enrich({ title: 'Boots', description: 'Size 10.5 wide' }).width, 'W');
@@ -86,6 +103,12 @@ describe('size category', () => {
     assert.equal(enrich({ title: 'Cowgirl boots 7-B', description: '' }).sized_for, 'Women');
     assert.equal(enrich({ title: 'Cowboy boots 10-D', description: '' }).sized_for, 'Men');
     assert.equal(enrich({ title: 'Kid leather boots', size: '8-D', description: 'French kid skin.' }).sized_for, 'Men');
+    assert.equal(departmentOf("any man's shoe collection"), 'Men');
+    assert.equal(departmentOf('bad boys, bad boys'), null);
+    assert.equal(departmentOf("bad boys. any man's shoe collection"), 'Men');
+    assert.equal(departmentOf("Boy's boots"), 'Kids');
+    assert.equal(departmentOf("woman's boots"), 'Women');
+    assert.equal(departmentOf('Ladies Gold Rush boots'), 'Women');
   });
 
   it('sets kids only from an explicit word, and lets a seller default pick women', () => {

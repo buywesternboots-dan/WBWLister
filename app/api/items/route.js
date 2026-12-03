@@ -23,6 +23,7 @@ const db = {
   proposeOptimization: wbw.proposeOptimization,
   backfillOptimization: wbw.backfillOptimization,
   reparseSizes: wbw.reparseSizes,
+  checkItems: wbw.checkItems,
   editOptimization: wbw.editOptimization,
   applyOptimization: wbw.applyOptimizationToItem,
   acceptStyleCandidate: wbw.acceptStyleCandidate,
