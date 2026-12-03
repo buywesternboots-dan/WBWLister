@@ -183,6 +183,33 @@ test('a seller default can fill where-made and cannot invent a measurement or a 
   assert.equal(blank.id_text, null);
 });
 
+test('seller length, width, shaft phrases, doubled quotes, and centimeters', () => {
+  assert.deepEqual(read('Length 13" Width 4"'), { sole_length: '13', sole_width: '4' });
+  assert.deepEqual(read('Length 13"" Width 4""'), { sole_length: '13', sole_width: '4' });
+  assert.deepEqual(read('Total external length is 12.25" from heel counter to tip of sole. The width is 4.125"'), { sole_length: '12.25', sole_width: '4.125' });
+  assert.deepEqual(read('11 Inch Sierra Goldrush Top'), { shaft_height: '11' });
+  assert.deepEqual(read('great value 11" bowie, El Paso collection boots'), { shaft_height: '11' });
+  assert.deepEqual(read('13" men\'s Hornback Caiman head cut boots'), { shaft_height: '13' });
+  assert.deepEqual(read('External Length 11.5", External Width 3.75", 14" Height'), { sole_length: '11.5', sole_width: '3.75', shaft_height: '14' });
+  assert.deepEqual(read('Height 13", External Length 9.75", External Width 3.625"'), { shaft_height: '13', sole_length: '9.75', sole_width: '3.625' });
+  assert.deepEqual(read('10-inch quarters'), { shaft_height: '10' });
+  assert.deepEqual(read('They measure 4 1/8 across the foot bed and are 11.5" from heel counter to tip of the toe.'), { sole_width: '4.125', sole_length: '11.5' });
+  assert.deepEqual(read('Length 30 cm. Width 10 cm.'), { sole_length: '11.811', sole_width: '3.937' });
+  assert.deepEqual(read('Shaft height 30 cm'), { shaft_height: '11.811' });
+});
+
+test('belt lengths and EU sizes are not boot measurements', () => {
+  assert.deepEqual(read('The belt is 40" in length. The wider part is 1.25". Waist 34-35 inches.'), {});
+  assert.deepEqual(read('This belt is 12" in length and 1.5" wide.'), {});
+  assert.deepEqual(read('US shoe size 6 and an EU shoe size 36.5. Sized at 60/36.5.'), {});
+  assert.deepEqual(read('EU shoe size 36.5. Shaft height 12".'), { shaft_height: '12' });
+});
+
+test('an internal length does not replace the external sole length', () => {
+  assert.deepEqual(read('Total external length is 12.25". The width is 4.125". Internal length at 11.3".'), { sole_length: '12.25', sole_width: '4.125' });
+  assert.deepEqual(read('I measured the internal length at 11.3".'), { sole_length: '11.3' });
+});
+
 test('measurement keys are the sell-a-pair columns and are not appended to the CSV', () => {
   for (const k of MEASUREMENT_KEYS) assert.ok(FIELDS.includes(k), k);
   assert.equal(FIELDS.includes('outsole_length'), false);

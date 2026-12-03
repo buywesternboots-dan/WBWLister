@@ -164,7 +164,8 @@ Asking price: $400
     assert.match(exp, /width: displayWidth\(item\.width\)/);
     assert.match(src, /f === 'width' \? displayWidth\(edit\[f\]\)/);
     assert.match(src, /toCsv\(/);
-    assert.match(readFileSync(new URL('../lib/vocab.js', import.meta.url), 'utf8'), /width: \['M', 'A', 'B', 'C', 'D', 'E', 'EE', 'EEE', 'W'\]/);
+    assert.match(readFileSync(new URL('../lib/vocab.js', import.meta.url), 'utf8'), /width: \['M', 'A', 'B', 'C', 'D', 'E', 'EE', 'EEE', 'EW', 'W'\]/);
+    assert.equal(displayWidth('EW'), 'EW');
     const listing = { ...stored, photos: ['https://example.com/a.jpg'], id: 1, boot: 'boot', wbw_price: 200 };
     assert.match(altText(listing, 1), /AAA width/);
     const shared = post('craigslist', listing, 'http://localhost', {});
