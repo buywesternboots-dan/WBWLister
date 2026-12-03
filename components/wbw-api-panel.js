@@ -1,9 +1,9 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { resultSummary } from '../lib/wbw-result';
+import { needsReview, noteBatch, resultSummary } from '../lib/wbw-result';
 
 const SHIP = [['conus', 'Continental US'], ['usa', 'USA'], ['global', 'Global'], ['pickup', 'Pickup']];
-const RETRY = new Set(['publication error', 'error', 'photo failure', 'conflict', 'duplicate']);
+const RETRY = new Set(['publication error', 'error', 'photo failure', 'duplicate']);
 
 // Admin WBW panel. Sends seller id, listing ids, and the publish choice. The server fills in the account.
 export default function WbwApiPanel({ seller, selected = [], items = [], api, onSaved, onShowItem, onRetryReady }) {
@@ -51,23 +51,40 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
     if (!ids.length) throw new Error('Select at least one listing.');
     if (publish && !String(shippingCost).trim()) throw new Error('Enter the shipping cost.');
     const out = [];
-    for (let i = 0; i < ids.length; i++) {
-      setNote(`Sending ${i + 1} of ${ids.length}…`);
+    const pending = [];
+    for (const id of ids) {
+      const known = items.find(item => String(item.id) === String(id));
+      if (needsReview(known)) out.push({ id, kind: 'conflict', skipped: true, message: 'Reconcile on WBW', title: known?.title || '', size: known?.size || '', itemStatus: known?.status ?? null });
+      else pending.push(id);
+    }
+    if (out.length) setResults([...out]);
+    let batch = { conflicts: 0 };
+    let halted = out.length && !pending.length ? 'Reconcile on WBW.' : '';
+    for (let i = 0; i < pending.length; i++) {
+      const id = pending[i];
+      setNote(`Sending ${i + 1} of ${pending.length}…`);
       try {
-        const body = { action: 'import', seller: seller.seller, ids: [ids[i]], publish };
+        const body = { action: 'import', seller: seller.seller, ids: [id], publish };
         if (publish) { body.shipping_type = shippingType; body.shipping_cost = String(shippingCost).trim(); }
         const res = await call('POST', body);
-        out.push(...(res.results || []));
+        const rows = res.results || [];
+        out.push(...rows);
+        setResults([...out]);
+        if (res.stopped) { halted = res.message || 'Send stopped.'; break; }
+        batch = noteBatch(batch, rows.at(-1) || {});
+        if (batch.stop) { halted = batch.message; break; }
       } catch (e) {
-        const known = items.find(item => String(item.id) === String(ids[i]));
+        const known = items.find(item => String(item.id) === String(id));
         out.push({
-          id: ids[i], kind: 'error', message: e.message, unconfirmed: true,
+          id, kind: 'error', message: e.message, unconfirmed: true,
           title: known?.title || '', size: known?.size || '', itemStatus: known?.status ?? null,
         });
+        setResults([...out]);
+        halted = e.message || 'Send stopped.';
+        break;
       }
-      setResults([...out]);
     }
-    setNote('Send finished.');
+    setNote(halted || 'Send finished.');
     onSaved?.();
   };
   const send = () => run(() => sendIds(selected));
@@ -82,6 +99,7 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
       <p className="hint">Email, display name, and location come from this seller’s saved record.</p>
       <p>{seller?.email || 'No email on file'} · {seller?.display_name || 'No display name'} · {seller?.location || 'No location'}</p>
       {(seller?.wbw_seller_id || checked) && <p>WBW profile {seller.wbw_seller_id || '—'}{checked ? ` · last checked ${String(checked).replace('T', ' ').slice(0, 16)}` : ''}</p>}
+      {seller?.wbw_external_id && !seller?.wbw_seller_id && <p className="err" data-wbw-connect-gap>This seller is not connected to WBW. Connect seller again before sending listings.</p>}
       <span>
         <button type="button" disabled={busy} onClick={test}>Test connection</button>
         <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)} /> Seller authorized account setup and inventory transfer</label>
@@ -106,7 +124,9 @@ export default function WbwApiPanel({ seller, selected = [], items = [], api, on
       {results.length > 0 && <ul data-wbw-results>
         {results.map((r, n) => <li key={`${n}-${r.id}`} data-wbw-result={r.kind}>
           <button type="button" className="result-jump" onClick={() => onShowItem?.(r)}>{resultSummary(r)}</button>
-          {RETRY.has(r.kind) && <button type="button" data-wbw-retry disabled={busy} onClick={() => retryOne(r.id)}>Retry</button>}
+          {r.kind === 'conflict'
+            ? <small data-wbw-reconcile>Reconcile on WBW</small>
+            : RETRY.has(r.kind) && <button type="button" data-wbw-retry disabled={busy} onClick={() => retryOne(r.id)}>Retry</button>}
         </li>)}
       </ul>}
     </section>

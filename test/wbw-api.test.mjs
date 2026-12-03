@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { GET, wbwApi } from '../app/api/wbw/route.js';
-import { classifyImport, mapListing, redactSecret, WBW_API_URL } from '../lib/wbw-api.js';
+import { classifyImport, mapListing, payloadFingerprint, redactSecret, WBW_API_URL } from '../lib/wbw-api.js';
 import { SELLER_FIELDS } from '../lib/wbw.js';
 import { sessionToken } from '../lib/session.js';
 
@@ -47,6 +47,10 @@ function dbWith() {
       if (!row.wbw_external_id) row.wbw_external_id = '11111111-1111-4111-8111-111111111111';
       return row.wbw_external_id;
     },
+    async clearExternalSellerId(name) {
+      const row = sellers.get(name);
+      if (row && !row.wbw_seller_id) row.wbw_external_id = null;
+    },
     async saveSellerWbw(name, patch) {
       const row = sellers.get(name);
       Object.assign(row, patch);
@@ -86,7 +90,11 @@ const boot = (over = {}) => ({
 });
 
 function ada(db) {
-  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: 'Austin, TX', wbw_external_id: '11111111-1111-4111-8111-111111111111' });
+  db.sellers.set('ada', {
+    name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: 'Austin, TX',
+    wbw_external_id: '11111111-1111-4111-8111-111111111111',
+    wbw_seller_id: 'wbw-seller-9', wbw_signed_up: true, wbw_accepted: true,
+  });
 }
 
 test('logged-out and seller sessions cannot call the WBW routes', async () => {
@@ -325,13 +333,16 @@ test('import checks ownership, reuses ids, and records each WBW result without s
     assert.equal(call.body.user_id, undefined);
   }
   assert.equal(mixed.results[0].kind, 'conflict');
-  assert.equal(mixed.results[0].message, 'needs review');
-  assert.match(mixed.results[0].summary, /^#42 Lucchese full quill ostrich boots 10: conflict — needs review$/);
+  assert.match(mixed.results[0].message, /^needs review: changed \[redacted\]/);
+  assert.match(mixed.results[0].summary, /^#42 Lucchese full quill ostrich boots 10: conflict — needs review: changed \[redacted\]/);
   assert.equal(mixed.results[0].title, 'Lucchese full quill ostrich boots');
   assert.equal(mixed.results[0].size, '10');
-  const { wbw_attempted_at: conflictAt, ...conflictRest } = db.itemPatches[0].patch;
+  const { wbw_attempted_at: conflictAt, wbw_payload_at: conflictPayloadAt, wbw_payload_fp: conflictFp, ...conflictRest } = db.itemPatches[0].patch;
   assert.ok(conflictAt);
-  assert.deepEqual(conflictRest, { wbw_needs_review: true, wbw_publication_error: 'needs review' });
+  assert.ok(conflictPayloadAt);
+  assert.equal(conflictFp, payloadFingerprint(seen.calls[0].body.listing));
+  assert.deepEqual(conflictRest, { wbw_needs_review: true, wbw_publication_error: mixed.results[0].message });
+  assert.match(conflictRest.wbw_publication_error, /existing listing SHOULD-NOT-SAVE/);
   assert.equal(db.itemPatches[0].patch.wbw_listing_id, undefined);
   assert.equal(db.itemPatches[0].patch.wbw_confirmed_at, undefined);
   assert.equal(mixed.results[1].kind, 'duplicate');
@@ -462,6 +473,182 @@ test('the external seller id is assigned once and the client never sees the key'
       assert.equal(text.includes(KEY), false, file);
     }
   }
-  assert.equal(classifyImport(409, { listingId: 'X' }).message, 'needs review');
+  assert.equal(classifyImport(409, { listingId: 'X' }, KEY).message, 'needs review: existing listing X');
+  assert.equal(classifyImport(409, { listingId: 'X' }, KEY).message.includes(KEY), false);
   assert.equal(classifyImport(200, { ok: true, status: 'draft', publication: { error: 'Held' } }).kind, 'publication error');
+});
+
+test('a 409 keeps the WBW reason, redacts the key, and does not save the listing id', async () => {
+  const classified = classifyImport(409, {
+    error: `held for reconciliation ${KEY}`,
+    code: 'source_url',
+    message: 'existing inventory',
+    listingId: '2438',
+  }, KEY);
+  assert.equal(classified.kind, 'conflict');
+  assert.equal(classified.confirmed, false);
+  assert.match(classified.message, /^needs review: /);
+  assert.match(classified.message, /held for reconciliation \[redacted\]/);
+  assert.match(classified.message, /existing inventory/);
+  assert.match(classified.message, /source_url/);
+  assert.match(classified.message, /2438/);
+  assert.equal(classified.message.includes(KEY), false);
+  assert.equal(classified.listingId, undefined);
+
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  ada(db);
+  db.items.push(boot());
+  const seen = mockFetch(() => jsonRes(409, { ok: false, error: `held ${KEY}`, code: 'source_url', message: 'existing inventory', listingId: 'SHOULD-NOT-SAVE' }));
+  const out = await wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [42], publish: false }), db, ENV, seen);
+  assert.equal(out.results[0].kind, 'conflict');
+  assert.match(out.results[0].message, /needs review: held \[redacted\]/);
+  assert.match(out.results[0].summary, /conflict — needs review: held \[redacted\]/);
+  assert.equal(JSON.stringify(out).includes(KEY), false);
+  assert.match(db.itemPatches[0].patch.wbw_publication_error, /needs review: held \[redacted\]/);
+  assert.match(db.itemPatches[0].patch.wbw_publication_error, /existing listing SHOULD-NOT-SAVE/);
+  assert.equal(db.itemPatches[0].patch.wbw_publication_error.includes(KEY), false);
+  assert.equal(db.itemPatches[0].patch.wbw_listing_id, undefined);
+  assert.equal(db.itemPatches[0].patch.wbw_needs_review, true);
+  assert.equal(db.items[0].title, 'Lucchese full quill ostrich boots');
+  assert.equal(db.items[0].description, 'The seller’s listing description.');
+});
+
+test('the first rate limit stops the batch and three conflicts abort the rest', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  ada(db);
+  db.items.push(boot({ id: 1 }), boot({ id: 2 }), boot({ id: 3 }), boot({ id: 4 }));
+  const rate = mockFetch(() => jsonRes(429, { error: 'slow down' }, { 'retry-after': '9' }));
+  const limited = await wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [1, 2, 3], publish: false }), db, ENV, rate);
+  assert.equal(rate.calls.length, 2);
+  assert.deepEqual(rate.calls.map(c => c.body.externalItemId), ['1', '1']);
+  assert.equal(limited.results.length, 1);
+  assert.equal(limited.results[0].status, 429);
+  assert.equal(limited.stopped, true);
+  assert.match(limited.message, /rate limit/i);
+  assert.match(limited.message, /not attempted/);
+  assert.equal(db.itemPatches.length, 1);
+  assert.equal(db.itemPatches[0].id, 1);
+
+  const conflicts = mockFetch(() => jsonRes(409, { error: 'held for reconciliation', listingId: '9' }));
+  const stalled = await wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [1, 2, 3, 4], publish: false }), db, ENV, conflicts);
+  assert.equal(conflicts.calls.length, 3);
+  assert.deepEqual(conflicts.calls.map(c => c.body.externalItemId), ['1', '2', '3']);
+  assert.equal(stalled.stopped, true);
+  assert.match(stalled.message, /already on WBW/);
+  assert.match(stalled.message, /not connected/);
+  assert.equal(stalled.message.includes('409'), false);
+  assert.equal(db.itemPatches.filter(p => p.patch.wbw_needs_review === true).length >= 3, true);
+  assert.equal(db.itemPatches.some(p => String(p.id) === '4' && p.patch.wbw_attempted_at), false);
+});
+
+test('a needs-review row is not sent again', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  ada(db);
+  db.items.push(boot({ wbw_needs_review: true, wbw_publication_error: 'needs review: held for reconciliation' }));
+  const seen = mockFetch(() => jsonRes(200, { ok: true, listingId: 'NOPE' }));
+  const out = await wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [42, 42], publish: false }), db, ENV, seen);
+  assert.equal(seen.calls.length, 0);
+  assert.equal(out.results.length, 2);
+  assert.equal(out.results.every(r => r.skipped && r.message === 'Reconcile on WBW'), true);
+  assert.equal(db.itemPatches.length, 0);
+  assert.equal(db.items[0].title, boot().title);
+});
+
+test('send waits for a connected seller, and one status read can fill it in', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: 'Austin, TX', wbw_external_id: '11111111-1111-4111-8111-111111111111' });
+  db.items.push(boot());
+  const empty = mockFetch(() => jsonRes(200, { ok: true, seller: {}, wbwStatus: {} }));
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [42], publish: false }), db, ENV, empty),
+    e => {
+      assert.match(e.message, /Connect this seller/);
+      assert.match(e.message, /status is still empty/);
+      assert.equal(e.message.includes(KEY), false);
+      return true;
+    },
+  );
+  assert.equal(empty.calls.length, 1);
+  assert.equal(empty.calls[0].init.method, 'GET');
+  assert.equal(db.itemPatches.length, 0);
+
+  let step = 0;
+  const filled = mockFetch(() => {
+    step += 1;
+    if (step === 1) return jsonRes(200, {
+      ok: true,
+      seller: { id: 'wbw-seller-9' },
+      wbwStatus: { signed_up: false, accepted: true, phone_verified: false, source: 'bootlister', checked_at: '2026-12-03T20:00:00.000Z' },
+    });
+    return jsonRes(200, { ok: true, listingId: 'L1', sellerId: 'S1', status: 'draft' });
+  });
+  const sent = await wbwApi(req('POST', admin, { action: 'import', seller: 'ada', ids: [42], publish: false }), db, ENV, filled);
+  assert.equal(filled.calls[0].init.method, 'GET');
+  assert.equal(filled.calls[1].init.method, 'POST');
+  assert.equal(filled.calls[1].body.action, 'import');
+  assert.equal(sent.results[0].kind, 'draft');
+  assert.equal(db.sellers.get('ada').wbw_seller_id, 'wbw-seller-9');
+  assert.equal(db.sellers.get('ada').wbw_signed_up, false);
+});
+
+test('a failed first connect clears the new seller link and shows the reason', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const db = dbWith();
+  db.sellers.set('ada', { name: 'ada', email: 'ada@shop.test', display_name: 'Ada Boots', location: 'Austin, TX' });
+  const seen = mockFetch(() => jsonRes(409, { error: `seller mapping ${KEY}`, code: 'existing_connection' }));
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'ada', authorized: true }), db, ENV, seen),
+    e => {
+      assert.match(e.message, /did not connect this seller/i);
+      assert.match(e.message, /\[redacted\]/);
+      assert.equal(e.message.includes(KEY), false);
+      return true;
+    },
+  );
+  assert.equal(db.sellers.get('ada').wbw_external_id, null);
+  assert.equal(db.sellers.get('ada').wbw_seller_id, undefined);
+
+  db.sellers.set('bea', { name: 'bea', email: 'bea@shop.test', display_name: 'Bea Boots', wbw_external_id: '22222222-2222-4222-8222-222222222222' });
+  const again = mockFetch(() => jsonRes(503, {}));
+  await assert.rejects(
+    () => wbwApi(req('POST', admin, { action: 'seller', seller: 'bea', authorized: true }), db, ENV, again),
+    /did not connect this seller/i,
+  );
+  assert.equal(db.sellers.get('bea').wbw_external_id, '22222222-2222-4222-8222-222222222222');
+});
+
+test('payload fingerprint is stable across mapListing and Check items does not reshuffle photos', () => {
+  const photos = ['https://photos.example.com/a.jpg', 'https://photos.example.com/b.jpg'];
+  const asmowbw = {
+    media: 'asmowbw',
+    input_fp: null,
+    images: photos.map((stored_url, i) => ({ n: i + 1, stored_url, alt: `Stored alt ${i + 1}` })),
+  };
+  const item = boot({ photos, asmowbw, width: 'D', sized_for: 'Men', guessed: ['width'], verified: [] });
+  const seller = { name: 'ada' };
+  const first = mapListing(item, { seller }).listing;
+  const second = mapListing({ ...item, photos: [...photos], guessed: [...item.guessed] }, { seller }).listing;
+  assert.equal(payloadFingerprint(first), payloadFingerprint(second));
+  assert.equal(first.title, item.title);
+  assert.match(first.description, /The seller/);
+  const flagged = mapListing({ ...item, guessed: ['size'], verified: ['brand'], wbw_needs_review: true }, { seller }).listing;
+  assert.equal(payloadFingerprint(flagged), payloadFingerprint(first));
+  assert.deepEqual(flagged.photo_alts, first.photo_alts);
+  const checked = mapListing({ ...item, width: 'A', sized_for: 'Women' }, { seller }).listing;
+  assert.deepEqual(checked.photo_urls, first.photo_urls);
+  assert.deepEqual(checked.photo_alts, first.photo_alts);
+  assert.equal(checked.title, first.title);
+  assert.equal(checked.description, first.description);
+  assert.notEqual(payloadFingerprint(checked), payloadFingerprint(first));
+  const flipped = mapListing({ ...item, photos: [...photos].reverse(), asmowbw: {
+    media: 'asmowbw',
+    input_fp: null,
+    images: [...photos].reverse().map((stored_url, i) => ({ n: i + 1, stored_url, alt: `Stored alt ${i + 1}` })),
+  } }, { seller }).listing;
+  assert.notEqual(payloadFingerprint(flipped), payloadFingerprint(first));
+  assert.equal(payloadFingerprint(first), payloadFingerprint({ ...first, shipping_type: 'conus', shipping_cost: '18' }));
 });
