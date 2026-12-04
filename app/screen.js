@@ -42,7 +42,7 @@ const label = f => LABELS[f].replace(/\*$/, '');
 const missing = i => REQUIRED.filter(f => isBlank(i?.[f]));
 const ALERT = ['width']; // not required, but shown red when empty so the seller knows it isn't there
 const flagged = i => [...missing(i), ...ALERT.filter(f => isBlank(i?.[f]))];
-const CHIP_MISS = new Set(['check', 'nogroup', 'noprice', 'photos', 'blocked']);
+const CHIP_MISS = new Set(['check', 'nogroup', 'noprice', 'photos', 'blocked', 'noapprove']);
 const CHIP_INFO = new Set(['id_text']);
 const unverified = i => (i.guessed ?? []).filter(f => i[f]);
 const PRESETS = { brand: ['Unbranded', 'Custom'], size: ['Estimated'] }; // one-click values for items that genuinely have none
@@ -125,7 +125,7 @@ export default function Screen({ admin = false }) {
   const [sizedReady, setSizedReady] = useState(false);
   const [page, setPage] = useState(1);
   const [loaded, setLoaded] = useState(false);
-  const [filter, setFilter] = useState({}); // group → FILTERS key
+  const [chip, setChip] = useState(null);
   const [link, setLink] = useState(''); // import source for the selected seller
   const [run, setRunState] = useState(null); // import progress: { label, done, total, busy }
   const [failed, setFailed] = useState([]);
@@ -163,9 +163,9 @@ export default function Screen({ admin = false }) {
   };
   const loadRef = useRef(load); loadRef.current = load;
   const view = useMemo(() => inventoryView(items, {
-    tab, sizedFor, type, query, chips: filter, page,
+    tab, sizedFor, type, query, chip, page,
     tabLabel: tab === 'unposted' ? "Didn't post" : tab === 'womenwide' ? 'Check: Women wide' : (TABS[tab] || tab),
-  }), [items, tab, sizedFor, type, query, filter, page]);
+  }), [items, tab, sizedFor, type, query, chip, page]);
   const shown = view.shown;
   const selectIds = selectAllIds(view);
   // Drop ids the filters just hid before paint, so a bulk action cannot reach them.
@@ -198,8 +198,8 @@ export default function Screen({ admin = false }) {
     const t = setTimeout(() => setQuery(q), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
   }, [q]);
-  useEffect(() => { setSel(new Set()); setEdit(null); setFilter({}); }, [tab, sizedFor]);
-  useEffect(() => { setPage(1); }, [tab, sizedFor, type, query, filter]);
+  useEffect(() => { setSel(new Set()); setEdit(null); setChip(null); }, [tab, sizedFor]);
+  useEffect(() => { setPage(1); }, [tab, sizedFor, type, query, chip]);
   // Kids and Unset are not choices when this tab has none. Fall back to All and remember that.
   useEffect(() => {
     if (!sizedReady || !sizedCounts) return;
@@ -209,11 +209,11 @@ export default function Screen({ admin = false }) {
     if (!focusId) return;
     const next = pageForId(view.visibleRows, focusId, PAGE_SIZE);
     setPage(p => p === next ? p : next);
-  }, [focusId, items, tab, query, type, filter, sizedFor]);
+  }, [focusId, items, tab, query, type, chip, sizedFor]);
   useEffect(() => {
     if (!focusId) return;
     document.querySelector(`[data-item-id="${focusId}"]`)?.scrollIntoView({ block: 'center' });
-  }, [focusId, items, tab, query, type, filter, sizedFor, page]);
+  }, [focusId, items, tab, query, type, chip, sizedFor, page]);
   useEffect(() => { setLink(current?.website || current?.fb_profile || ''); }, [current?.website, current?.fb_profile]);
   useEffect(() => { if (!admin && current?.name && current.intake && !current.intake.done) setIntakeOpen(true); }, [admin, current?.name, current?.intake?.done]);
   // Facebook/Depop imports run in the extension (extension/bridge.js); it reports progress back here.
@@ -302,7 +302,7 @@ export default function Screen({ admin = false }) {
   const showItem = row => {
     if (row?.id == null) return;
     setType('');
-    setFilter({});
+    setChip(null);
     setQ('');
     setQuery('');
     setFocusId(String(row.id));
@@ -624,6 +624,12 @@ export default function Screen({ admin = false }) {
         </>}
       </div>}
 
+      {loaded && sizedReady && shown.length > 0 && <div className="chips" data-chip-row>
+        {chipList.map(([fk, fl]) => { const c = view.chipCounts[fk];
+          return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} type="button" className={`chip ${!CHIP_INFO.has(fk) && (fk in LABELS || CHIP_MISS.has(fk)) ? 'miss' : ''} ${chip === fk ? 'on' : ''}`}
+            onClick={() => setChip(chip === fk ? null : fk)}>{fl} ({c})</button>; })}
+      </div>}
+
       {who && (!sizedReady || !loaded) && <p className="empty">Loading…</p>}
       {who && loaded && sizedReady && shown.length === 0 && <p className="empty">{query || type || sizedFor !== 'all' ? 'Nothing matches the search or filter.' : tab === 'review' ? 'No new imports — use Import above.' : tab === 'unposted' ? "Nothing didn't post." : tab === 'womenwide' ? "No women's wide widths to check." : `Nothing ${TABS[tab].toLowerCase()} yet.`}</p>}
 
@@ -634,13 +640,9 @@ export default function Screen({ admin = false }) {
       </div>}
 
       {loaded && sizedReady && view.sections.map(section => {
-        const k = section.key, l = section.label, list = section.rows;
+        const k = section.key, l = section.label;
         return <section key={k}>
-          <h2>{l} ({list.length})
-            {chipList.map(([fk, fl]) => { const c = section.chipCounts[fk];
-              return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} className={`chip ${!CHIP_INFO.has(fk) && (fk in LABELS || CHIP_MISS.has(fk)) ? 'miss' : ''} ${filter[k] === fk ? 'on' : ''}`}
-                onClick={() => setFilter({ ...filter, [k]: filter[k] === fk ? null : fk })}>{fl} ({c})</button>; })}
-          </h2>
+          <h2>{l} ({section.visible.length})</h2>
           {section.pageRows.map(i => {
             const block = blockedHighlight(i, LABELS);
             const proposal = asObj(i.opt_proposal);
@@ -673,7 +675,8 @@ export default function Screen({ admin = false }) {
             </div> : <div className="info" onClick={() => setEdit(i)}>
               <strong>{i.title || 'Untitled'}</strong>
               <small className="item-id" data-item-id-label>#{i.id}</small>
-              <small className={block.blocked ? 'err' : ''} data-export-ready data-blocked-line={block.blocked ? 'yes' : 'no'}>{block.line}</small>
+              {(block.blocked || !block.approveLine) && <small className={block.blocked ? 'err' : ''} data-export-ready data-blocked-line={block.blocked ? 'yes' : 'no'}>{block.line}</small>}
+              {block.approveLine ? <small className="err" data-approve-line>{block.approveLine}</small> : null}
               {tab === 'unposted' && <small data-unposted-reason>{i.wbw_publication_error || (needsReview(i) ? 'needs review' : 'Did not post')}{i.wbw_status ? ` · ${i.wbw_status}` : ''}{(i.wbw_attempted_at || i.wbw_confirmed_at) ? ` · ${String(i.wbw_attempted_at || i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}{i.wbw_payload_same ? ' · unchanged since last send' : ''}</small>}
               {tab === 'unposted' && admin && <span onClick={e => e.stopPropagation()}>
                 {needsReview(i) ? <small data-wbw-reconcile>Reconcile on WBW</small> : <button type="button" data-unposted-retry onClick={() => retryWbw.current(i.id)}>Retry</button>}
@@ -760,7 +763,8 @@ label{display:flex;flex-direction:column;font-size:14px;color:#4a3d31;gap:4px}
 .bar small{font-size:13px;color:#4a3d31;font-weight:400}
 .pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.pager span{font-size:14px;color:#4a3d31}
 .adj{display:flex;gap:4px;flex-wrap:wrap}.adj input{width:90px}
-h2{font-size:16px;margin:16px 0 8px;color:#4a3d31;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+h2{font-size:16px;margin:16px 0 8px;color:#4a3d31}
+.chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}
 .chip{font-size:13px;padding:4px 8px;border-radius:12px}.chip.miss{color:#a3261b;border-color:#e3b3ad}.chip.on{background:#1f6f6b;border-color:#1f6f6b;color:#fff}
 .item{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;padding:12px;background:#fff;border:1px solid #e6dfd6;border-radius:8px;margin-bottom:10px}
 .item.blocked{background:#fde8e6;border-color:#a3261b;box-shadow:inset 0 0 0 2px #a3261b}
