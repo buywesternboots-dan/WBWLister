@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHOICES, displayWidth } from '../lib/vocab';
 import { needsCheck, REQUIRED } from '../lib/publish';
-import { chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, SEARCH_DEBOUNCE_MS, selectAllIds, selectionMatches, selectionWithin } from '../lib/inventory-view';
-import { exportReadiness } from '../lib/readiness';
+import { blockedHighlight, chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, SEARCH_DEBOUNCE_MS, selectAllIds, selectionMatches, selectionWithin } from '../lib/inventory-view';
+import { isBlank } from '../lib/readiness';
 import OptimizePanel from '../components/optimize-panel';
 import { packCsvChunks } from '../lib/csv';
 import { exportFilename, toCsv } from '../lib/export';
@@ -39,9 +39,10 @@ const LABELS = { title: 'Listing title*', wbw_price: 'Asking price', price: 'Sou
   sole: 'Sole', heel: 'Heel', toe: 'Toe', description: 'Description', id_text: 'Model / date codes' };
 const FIELDS = Object.keys(LABELS);
 const label = f => LABELS[f].replace(/\*$/, '');
-const missing = i => REQUIRED.filter(f => !i[f]);
+const missing = i => REQUIRED.filter(f => isBlank(i?.[f]));
 const ALERT = ['width']; // not required, but shown red when empty so the seller knows it isn't there
-const flagged = i => [...missing(i), ...ALERT.filter(f => !i[f])];
+const flagged = i => [...missing(i), ...ALERT.filter(f => isBlank(i?.[f]))];
+const CHIP_MISS = new Set(['check', 'nogroup', 'noprice', 'photos', 'blocked']);
 const unverified = i => (i.guessed ?? []).filter(f => i[f]);
 const PRESETS = { brand: ['Unbranded', 'Custom'], size: ['Estimated'] }; // one-click values for items that genuinely have none
 // Advanced seller fields, shown collapsed. Contact, notes, and automatic sync stay in the saved record but are not on the form.
@@ -636,15 +637,15 @@ export default function Screen({ admin = false }) {
         return <section key={k}>
           <h2>{l} ({list.length})
             {chipList.map(([fk, fl]) => { const c = section.chipCounts[fk];
-              return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} className={`chip ${fk in LABELS || fk === 'nogroup' ? 'miss' : ''} ${fk === 'check' ? 'miss' : ''} ${filter[k] === fk ? 'on' : ''}`}
+              return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} className={`chip ${fk in LABELS || CHIP_MISS.has(fk) ? 'miss' : ''} ${filter[k] === fk ? 'on' : ''}`}
                 onClick={() => setFilter({ ...filter, [k]: filter[k] === fk ? null : fk })}>{fl} ({c})</button>; })}
           </h2>
           {section.pageRows.map(i => {
-            const ready = exportReadiness(i);
+            const block = blockedHighlight(i, LABELS);
             const proposal = asObj(i.opt_proposal);
             const maker = proposal?.maker;
             const styleHit = proposal?.style_sample?.status === 'candidate' && proposal.style_sample.matches?.length === 1 ? proposal.style_sample.matches[0] : null;
-            return <div key={i.id} className={`item${String(focusId) === String(i.id) ? ' flash' : ''}`} data-item-id={i.id}>
+            return <div key={i.id} className={`item${block.className ? ` ${block.className}` : ''}${String(focusId) === String(i.id) ? ' flash' : ''}`} data-item-id={i.id} data-export-blocked={block.blocked ? 'yes' : 'no'}>
             <input type="checkbox" checked={sel.has(i.id)} onChange={() => toggle(i.id)} />
             <div className="pics">
               {i.photos?.[0] ? <img src={i.photos[0]} alt="" loading="lazy" /> : <div className="noimg" />}
@@ -671,6 +672,7 @@ export default function Screen({ admin = false }) {
             </div> : <div className="info" onClick={() => setEdit(i)}>
               <strong>{i.title || 'Untitled'}</strong>
               <small className="item-id" data-item-id-label>#{i.id}</small>
+              <small className={block.blocked ? 'err' : ''} data-export-ready data-blocked-line={block.blocked ? 'yes' : 'no'}>{block.line}</small>
               {tab === 'unposted' && <small data-unposted-reason>{i.wbw_publication_error || (needsReview(i) ? 'needs review' : 'Did not post')}{i.wbw_status ? ` · ${i.wbw_status}` : ''}{(i.wbw_attempted_at || i.wbw_confirmed_at) ? ` · ${String(i.wbw_attempted_at || i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}{i.wbw_payload_same ? ' · unchanged since last send' : ''}</small>}
               {tab === 'unposted' && admin && <span onClick={e => e.stopPropagation()}>
                 {needsReview(i) ? <small data-wbw-reconcile>Reconcile on WBW</small> : <button type="button" data-unposted-retry onClick={() => retryWbw.current(i.id)}>Retry</button>}
@@ -689,7 +691,6 @@ export default function Screen({ admin = false }) {
               {i.source === 'listperfectly' && <small>List Perfectly{i.markets ? ` · listed on ${i.markets}` : ''}</small>}
               {i.changed_at && <small className="warn">Changed at source — review before it goes back to WBW</small>}
               {admin && (i.wbw_confirmed_at || needsReview(i)) && <small data-wbw-confirmed>{needsReview(i) ? `WBW: ${i.wbw_publication_error || 'needs review'}` : `WBW: ${i.wbw_status || 'confirmed'}`}{i.wbw_confirmed_at ? ` · last confirmed ${String(i.wbw_confirmed_at).replace('T', ' ').slice(0, 16)}` : ''}{!needsReview(i) && i.wbw_publication_error ? ` · ${i.wbw_publication_error}` : ''}{i.wbw_payload_same ? ' · unchanged since last send' : ''}{i.wbw_url ? <a className="src" href={i.wbw_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}> WBW listing</a> : null}</small>}
-              <small className={ready.ready ? '' : 'warn'} data-export-ready>{ready.ready ? 'Ready for export' : `Export: ${ready.missing.join('; ')}`}</small>
               {i.opt_error && <small className="err">Optimization failed: {i.opt_error}</small>}
               {i.status === 'pending' && <small className="warn">Gone from the source — confirm sold, or it's marked sold in {daysLeft(i)} days</small>}
               {i.source_condition && <small>Source condition: {i.source_condition}</small>}
@@ -761,6 +762,7 @@ label{display:flex;flex-direction:column;font-size:14px;color:#4a3d31;gap:4px}
 h2{font-size:16px;margin:16px 0 8px;color:#4a3d31;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .chip{font-size:13px;padding:4px 8px;border-radius:12px}.chip.miss{color:#a3261b;border-color:#e3b3ad}.chip.on{background:#1f6f6b;border-color:#1f6f6b;color:#fff}
 .item{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;padding:12px;background:#fff;border:1px solid #e6dfd6;border-radius:8px;margin-bottom:10px}
+.item.blocked{background:#fde8e6;border-color:#a3261b;box-shadow:inset 0 0 0 2px #a3261b}
 .opt{flex:1 0 100%;display:flex;flex-direction:column;gap:8px;border-top:1px solid #e6dfd6;padding-top:8px}
 .compare{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .optimized{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
