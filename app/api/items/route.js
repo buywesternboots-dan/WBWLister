@@ -21,6 +21,7 @@ const db = {
   setStatus: wbw.setStatus,
   dismissUnposted: wbw.dismissUnposted,
   confirmWomenWide: wbw.confirmWomenWide,
+  allowFewerPhotos: wbw.allowFewerPhotos,
   proposeOptimization: wbw.proposeOptimization,
   backfillOptimization: wbw.backfillOptimization,
   reparseSizes: wbw.reparseSizes,

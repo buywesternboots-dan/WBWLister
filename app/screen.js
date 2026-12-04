@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHOICES, displayWidth } from '../lib/vocab';
-import { needsCheck, REQUIRED } from '../lib/publish';
+import { MIN_APPROVAL_PHOTOS, needsCheck, photosAuthorized, REQUIRED } from '../lib/publish';
 import { blockedHighlight, chipButtons, inventoryView, isReady, PAGE_SIZE, pageForId, SEARCH_DEBOUNCE_MS, selectAllIds, selectionMatches, selectionWithin } from '../lib/inventory-view';
 import { isBlank } from '../lib/readiness';
 import OptimizePanel from '../components/optimize-panel';
@@ -292,11 +292,29 @@ export default function Screen({ admin = false }) {
     return typed;
   };
   const save = () => act({ ids: [edit.id], action: 'edit', ...fieldValues() });
+  const fewPhotos = item => (item?.photos ?? []).length < MIN_APPROVAL_PHOTOS && !photosAuthorized(item);
+  const photoOverride = rows => {
+    const n = rows.filter(fewPhotos).length;
+    if (!admin || !n) return {};
+    if (!confirm(`${n} of these have fewer than 2 photos. Approve anyway?`)) return null;
+    return { photosOk: true };
+  };
   const approve = item => {
     setErr('');
-    api('PATCH', { ids: [item.id], action: 'approve', ...(edit?.id === item.id ? fieldValues() : {}) })
+    const extra = photoOverride([item]);
+    if (!extra) return;
+    api('PATCH', { ids: [item.id], action: 'approve', ...extra, ...(edit?.id === item.id ? fieldValues() : {}) })
       .then(() => { setSel(new Set()); setEdit(null); loadSellers(); load(); if (tab !== 'published') setTab('published'); })
       .catch(e => setErr(e.message));
+  };
+  const approveSelected = () => {
+    const extra = photoOverride(items.filter(i => sel.has(i.id)));
+    if (!extra) return;
+    bulk({ action: 'approve', ...extra });
+  };
+  const allowFewerPhotos = id => {
+    setErr('');
+    api('PATCH', { ids: [id], action: 'photos-ok' }).then(() => load()).catch(e => setErr(e.message));
   };
   const scan = async () => { for (const id of sel) await api('POST', { id }, '', '/api/idcheck').catch(e => setErr(e.message)); load(); };
   const showItem = row => {
@@ -610,7 +628,7 @@ export default function Screen({ admin = false }) {
             <select value={adj.unit} onChange={e => setAdj({ ...adj, unit: e.target.value })}><option>%</option><option>$</option></select>
             <button onClick={lower}>Apply</button>
           </span>}
-          {admin && <button className="primary" onClick={() => bulk({ action: 'approve' })}>Approve selected</button>}
+          {admin && <button className="primary" onClick={approveSelected}>Approve selected</button>}
           {admin && live && <button className="primary" onClick={exportCsv}>Export CSV</button>}
           {live && <button onClick={() => bulk({ action: 'remove' })}>Remove</button>}
           {tab === 'pending' && <button className="primary" onClick={() => bulk({ action: 'sold' })}>Mark sold</button>}
@@ -669,6 +687,7 @@ export default function Screen({ admin = false }) {
               {i.status === 'published' && <Share item={i} seller={current} reload={load} />}
               <span><button className="primary" onClick={save}>Save (marks all verified)</button>
                 {needsCheck(i) && <button type="button" className="primary" onClick={() => approve(i)}>{admin ? 'Approve for seller' : 'Approve / ready to go live'}</button>}
+                {admin && fewPhotos(i) && <button type="button" data-photos-ok onClick={() => allowFewerPhotos(i.id)}>Allow fewer than 2 photos</button>}
                 <button type="button" data-prepare-optimize disabled={optBusy} onClick={() => prepareOpt(i)}>{optBusy ? 'Optimizing…' : 'Optimize'}</button>
                 <button onClick={() => setEdit(null)}>Cancel</button></span>
               {!admin && i.approved_at && <small className="warn">Saving changes takes it off the exported list until you approve it again.</small>}
@@ -720,6 +739,7 @@ export default function Screen({ admin = false }) {
               <small>Tap to edit</small>
               <span>
                 {needsCheck(i) && <button type="button" className="primary" onClick={e => { e.stopPropagation(); approve(i); }}>{admin ? 'Approve for seller' : 'Approve / ready to go live'}</button>}
+                {admin && fewPhotos(i) && <button type="button" data-photos-ok onClick={e => { e.stopPropagation(); allowFewerPhotos(i.id); }}>Allow fewer than 2 photos</button>}
                 <button type="button" className="primary" data-prepare-optimize disabled={optBusy} onClick={e => { e.stopPropagation(); prepareOpt(i); }}>{optBusy ? 'Optimizing…' : 'Optimize'}</button>
               </span>
             </div>}

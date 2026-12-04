@@ -7,7 +7,7 @@ import {
   selectionMatches, selectionWithin, womenWideCheck,
 } from '../lib/inventory-view.js';
 import { approvePlan } from '../lib/wbw.js';
-import { blocksApproval, needsCheck, REQUIRED } from '../lib/publish.js';
+import { blocksApproval, MIN_APPROVAL_PHOTOS, needsCheck, photosAuthorized, REQUIRED } from '../lib/publish.js';
 import { exportReadiness, isBlank } from '../lib/readiness.js';
 import { sessionToken } from '../lib/session.js';
 
@@ -246,7 +246,7 @@ const LABELS = {
 
 const exportReady = extra => row(1, {
   brand: 'Ariat', size: '9', width: 'D', id_text: '0030', price: 100, wbw_price: null,
-  photos: ['https://cdn.example/a.jpg'], ...extra,
+  photos: ['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg'], ...extra,
 });
 
 test('export block chips use the same tests as approval and export readiness', () => {
@@ -266,7 +266,7 @@ test('export block chips use the same tests as approval and export readiness', (
   assert.equal(byKey.size, 'Missing Size');
   assert.equal(byKey.id_text, 'No style number');
   assert.equal(byKey.noprice, 'No price');
-  assert.equal(byKey.photos, 'Too few photos');
+  assert.equal(byKey.photos, '2 photos minimum');
   assert.equal(byKey.blocked, 'Blocked at export');
 
   const samples = [
@@ -299,7 +299,8 @@ test('export block chips use the same tests as approval and export readiness', (
     assert.equal(CHIP_TESTS.id_text(item), isBlank(item.id_text));
     assert.equal(gaps.missing.includes('no style number'), false);
     assert.equal(CHIP_TESTS.noprice(item), gaps.missing.includes('no price'));
-    assert.equal(CHIP_TESTS.photos(item), gaps.missing.includes('too few photos'));
+    assert.equal(CHIP_TESTS.photos(item), (item.photos ?? []).length < MIN_APPROVAL_PHOTOS && !photosAuthorized(item));
+    assert.equal((item.photos ?? []).length < 1, gaps.missing.includes('too few photos'));
     assert.equal(CHIP_TESTS.blocked(item), gaps.ready === false);
     const shown = blockedHighlight(item, LABELS);
     assert.equal(shown.blocked, gaps.ready === false);
@@ -312,7 +313,7 @@ test('export block chips use the same tests as approval and export readiness', (
   assert.deepEqual(blockedHighlight(blankBrand, LABELS).labels, ['Missing Brand']);
   const bare = { title: 'Boots', description: 'Worn.', photos: [], price: '  ', brand: '  ', size: '', width: ' ', id_text: null };
   assert.deepEqual(blockedHighlight(bare, LABELS).labels, [
-    'Missing Brand', 'Missing Size', 'No width', 'No price', 'Too few photos',
+    'Missing Brand', 'Missing Size', 'No width', 'No price', '2 photos minimum',
   ]);
   const styleOnly = exportReady({ id_text: null });
   assert.equal(exportReadiness(styleOnly).ready, true);
@@ -375,7 +376,7 @@ test('blocked chip counts match export readiness and select-all follows them', (
 
   const many = Array.from({ length: 120 }, (_, n) => exportReady({
     id: n + 1,
-    photos: n % 2 === 0 ? [] : ['https://cdn.example/a.jpg'],
+    photos: n % 2 === 0 ? [] : ['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg'],
     created_at: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(),
   }));
   const page = inventoryView(many, { chip: 'photos', page: 1 });
@@ -498,6 +499,36 @@ test("Can't approve uses blocksApproval, including whitespace, and matches appro
   assert.match(screen, /data-approve-line/);
   assert.match(screen, /\{block\.approveLine\}/);
   assert.match(screen, /block\.className/);
+});
+
+test("Can't approve counts listings with fewer than 2 photos and no photos_ok", () => {
+  const pair = ['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg'];
+  const one = ['https://cdn.example/a.jpg'];
+  const items = [
+    exportReady({ id: 1, boot: 'boot', approved_at: null, photos: [], created_at: '2026-01-01T00:00:00.000Z' }),
+    exportReady({ id: 2, boot: 'other', approved_at: null, photos: one, created_at: '2026-02-01T00:00:00.000Z' }),
+    exportReady({ id: 3, boot: 'belt', approved_at: null, photos: one, photos_ok: true, created_at: '2026-03-01T00:00:00.000Z' }),
+    exportReady({ id: 4, boot: 'boot', approved_at: null, photos: pair, created_at: '2026-04-01T00:00:00.000Z' }),
+  ];
+  const view = inventoryView(items, { tab: 'review' });
+  assert.equal(view.chipCounts.photos, 2);
+  assert.equal(view.chipCounts.noapprove, items.filter(i => needsCheck(i) && blocksApproval(i).length > 0).length);
+  assert.equal(view.chipCounts.noapprove, 2);
+  assert.deepEqual(inventoryView(items, { chip: 'photos' }).visibleRows.map(i => i.id), [1, 2]);
+  assert.equal(Object.fromEntries(chipButtons(LABELS)).photos, '2 photos minimum');
+  const single = blockedHighlight(items[1], LABELS);
+  assert.equal(exportReadiness(items[1]).ready, true);
+  assert.equal(single.line, 'Ready for export');
+  assert.equal(single.className, 'blocked');
+  assert.equal(single.approveLine, "Can't approve: 2 photos minimum");
+  const empty = blockedHighlight(items[0], LABELS);
+  assert.equal(empty.blocked, true);
+  assert.match(empty.line, /2 photos minimum/);
+  assert.equal(empty.approveLine, "Can't approve: 2 photos minimum");
+  assert.equal(CHIP_TESTS.photos(items[2]), false);
+  assert.equal(CHIP_TESTS.photos(items[3]), false);
+  assert.equal(photosAuthorized(items[2]), true);
+  assert.equal(MIN_APPROVAL_PHOTOS, 2);
 });
 
 test('the inventory row paints a blocked item with the chip words', () => {
