@@ -71,7 +71,8 @@ test('readiness names the gaps and does not invent a style', () => {
   assert.equal(fields.id_text, null);
   assert.equal(fields.title, 'Mystery boots');
   const missing = exportReadiness(fields).missing;
-  for (const gap of ['no style number', 'missing size', 'missing width']) assert.ok(missing.includes(gap), gap);
+  for (const gap of ['missing size', 'missing width']) assert.ok(missing.includes(gap), gap);
+  assert.equal(missing.includes('no style number'), false);
   assert.equal(missing.includes('no brand'), false);
   assert.equal(missing.includes('title rewrite pending Apply'), false);
   assert.equal(missing.includes('description rewrite pending Apply'), false);
@@ -80,6 +81,12 @@ test('readiness names the gaps and does not invent a style', () => {
   });
   assert.equal(offered.missing.includes('title rewrite pending Apply'), false);
   const bare = exportReadiness({ title: 'Boots', description: 'Worn.', photos: [] });
-  for (const gap of ['no brand', 'no style number', 'missing size', 'missing width', 'no price', 'too few photos'])
+  for (const gap of ['no brand', 'missing size', 'missing width', 'no price', 'too few photos'])
     assert.ok(bare.missing.includes(gap), gap);
+  assert.equal(bare.missing.includes('no style number'), false);
+  const styleOnly = exportReadiness({
+    brand: 'Nope', size: '9', width: 'D', id_text: null, price: 10, photos: [...photos],
+  });
+  assert.equal(styleOnly.ready, true);
+  assert.deepEqual(styleOnly.missing, []);
 });

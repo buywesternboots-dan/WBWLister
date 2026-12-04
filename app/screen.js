@@ -43,6 +43,7 @@ const missing = i => REQUIRED.filter(f => isBlank(i?.[f]));
 const ALERT = ['width']; // not required, but shown red when empty so the seller knows it isn't there
 const flagged = i => [...missing(i), ...ALERT.filter(f => isBlank(i?.[f]))];
 const CHIP_MISS = new Set(['check', 'nogroup', 'noprice', 'photos', 'blocked']);
+const CHIP_INFO = new Set(['id_text']);
 const unverified = i => (i.guessed ?? []).filter(f => i[f]);
 const PRESETS = { brand: ['Unbranded', 'Custom'], size: ['Estimated'] }; // one-click values for items that genuinely have none
 // Advanced seller fields, shown collapsed. Contact, notes, and automatic sync stay in the saved record but are not on the form.
@@ -637,7 +638,7 @@ export default function Screen({ admin = false }) {
         return <section key={k}>
           <h2>{l} ({list.length})
             {chipList.map(([fk, fl]) => { const c = section.chipCounts[fk];
-              return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} className={`chip ${fk in LABELS || CHIP_MISS.has(fk) ? 'miss' : ''} ${filter[k] === fk ? 'on' : ''}`}
+              return (c > 0 || fk === 'ready' || fk === 'check') && <button key={fk} className={`chip ${!CHIP_INFO.has(fk) && (fk in LABELS || CHIP_MISS.has(fk)) ? 'miss' : ''} ${filter[k] === fk ? 'on' : ''}`}
                 onClick={() => setFilter({ ...filter, [k]: filter[k] === fk ? null : fk })}>{fl} ({c})</button>; })}
           </h2>
           {section.pageRows.map(i => {

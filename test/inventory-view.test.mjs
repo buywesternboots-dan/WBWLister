@@ -7,7 +7,7 @@ import {
   selectionMatches, selectionWithin, womenWideCheck,
 } from '../lib/inventory-view.js';
 import { blocksApproval } from '../lib/publish.js';
-import { exportReadiness } from '../lib/readiness.js';
+import { exportReadiness, isBlank } from '../lib/readiness.js';
 import { sessionToken } from '../lib/session.js';
 
 const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
@@ -295,7 +295,8 @@ test('export block chips use the same tests as approval and export readiness', (
     assert.equal(CHIP_TESTS.brand(item), gaps.missing.includes('no brand'));
     assert.equal(CHIP_TESTS.size(item), gaps.missing.includes('missing size'));
     assert.equal(CHIP_TESTS.width(item), gaps.missing.includes('missing width'));
-    assert.equal(CHIP_TESTS.id_text(item), gaps.missing.includes('no style number'));
+    assert.equal(CHIP_TESTS.id_text(item), isBlank(item.id_text));
+    assert.equal(gaps.missing.includes('no style number'), false);
     assert.equal(CHIP_TESTS.noprice(item), gaps.missing.includes('no price'));
     assert.equal(CHIP_TESTS.photos(item), gaps.missing.includes('too few photos'));
     assert.equal(CHIP_TESTS.blocked(item), gaps.ready === false);
@@ -310,8 +311,18 @@ test('export block chips use the same tests as approval and export readiness', (
   assert.deepEqual(blockedHighlight(blankBrand, LABELS).labels, ['Missing Brand']);
   const bare = { title: 'Boots', description: 'Worn.', photos: [], price: '  ', brand: '  ', size: '', width: ' ', id_text: null };
   assert.deepEqual(blockedHighlight(bare, LABELS).labels, [
-    'Missing Brand', 'Missing Size', 'No width', 'No style number', 'No price', 'Too few photos',
+    'Missing Brand', 'Missing Size', 'No width', 'No price', 'Too few photos',
   ]);
+  const styleOnly = exportReady({ id_text: null });
+  assert.equal(exportReadiness(styleOnly).ready, true);
+  assert.deepEqual(exportReadiness(styleOnly).missing, []);
+  assert.equal(CHIP_TESTS.id_text(styleOnly), true);
+  assert.equal(CHIP_TESTS.blocked(styleOnly), false);
+  const styleShown = blockedHighlight(styleOnly, LABELS);
+  assert.equal(styleShown.blocked, false);
+  assert.equal(styleShown.className, '');
+  assert.equal(styleShown.line, 'Ready for export');
+  assert.equal(styleShown.labels.includes('No style number'), false);
   assert.equal(CHIP_TESTS.noprice(exportReady({ price: null, wbw_price: 80 })), false);
   assert.equal(CHIP_TESTS.price(exportReady({ price: null, wbw_price: 80 })), true);
   assert.equal(CHIP_TESTS.blocked(exportReady({ title: '   ' })), false);
@@ -326,6 +337,7 @@ test('blocked chip counts match export readiness and select-all follows them', (
     exportReady({ id: 5, boot: 'belt', price: null, wbw_price: 40, created_at: '2026-05-01T00:00:00.000Z' }),
     exportReady({ id: 6, boot: 'belt', price: 20, wbw_price: ' ', created_at: '2026-06-01T00:00:00.000Z' }),
     exportReady({ id: 7, boot: 'other', photos: [], created_at: '2026-07-01T00:00:00.000Z' }),
+    exportReady({ id: 8, boot: 'other', id_text: null, created_at: '2026-08-01T00:00:00.000Z' }),
   ];
   const open = inventoryView(items, { tab: 'review' });
   const boot = open.sections.find(s => s.key === 'boot');
@@ -337,7 +349,8 @@ test('blocked chip counts match export readiness and select-all follows them', (
   assert.equal(boot.chipCounts.photos, count(boot.rows, 'too few photos'));
   assert.equal(boot.chipCounts.blocked, blocked(boot.rows));
   assert.equal(belt.chipCounts.width, count(belt.rows, 'missing width'));
-  assert.equal(belt.chipCounts.id_text, count(belt.rows, 'no style number'));
+  assert.equal(belt.chipCounts.id_text, belt.rows.filter(CHIP_TESTS.id_text).length);
+  assert.equal(belt.chipCounts.id_text, 1);
   assert.equal(belt.chipCounts.noprice, count(belt.rows, 'no price'));
   assert.equal(belt.chipCounts.price, belt.rows.filter(i => blocksApproval(i).includes('price')).length);
   assert.equal(belt.chipCounts.blocked, blocked(belt.rows));
@@ -348,6 +361,11 @@ test('blocked chip counts match export readiness and select-all follows them', (
   const onlyBlocked = inventoryView(items, { tab: 'review', chips: { boot: 'blocked', belt: 'blocked', other: 'blocked' } });
   assert.deepEqual(selectAllIds(onlyBlocked), onlyBlocked.visibleRows.map(i => i.id));
   assert.deepEqual(onlyBlocked.visibleRows.map(i => i.id).sort((a, b) => a - b), [2, 3, 4, 6, 7]);
+  const styleMissing = inventoryView(items, { tab: 'review', chips: { boot: 'id_text', belt: 'id_text', other: 'id_text' } });
+  assert.deepEqual(styleMissing.visibleRows.map(i => i.id), [4, 8]);
+  assert.equal(exportReadiness(items.find(i => i.id === 8)).ready, true);
+  assert.equal(blockedHighlight(items.find(i => i.id === 8), LABELS).className, '');
+  assert.equal(blockedHighlight(items.find(i => i.id === 8), LABELS).line, 'Ready for export');
   const noPhotos = inventoryView(items, { tab: 'review', chips: { boot: 'photos', belt: 'photos', other: 'photos' } });
   assert.deepEqual(selectAllIds(noPhotos).sort((a, b) => a - b), [3, 7]);
   const noPrice = inventoryView(items, { tab: 'review', chips: { boot: 'noprice', belt: 'noprice', other: 'noprice' } });
@@ -377,6 +395,8 @@ test('the inventory row paints a blocked item with the chip words', () => {
   assert.match(screen, /data-blocked-line/);
   assert.match(screen, /data-export-blocked/);
   assert.match(screen, /\.item\.blocked\{[^}]*background:#fde8e6[^}]*#a3261b/);
+  assert.match(screen, /const CHIP_INFO = new Set\(\['id_text'\]\)/);
+  assert.match(screen, /!CHIP_INFO\.has\(fk\) && \(fk in LABELS \|\| CHIP_MISS\.has\(fk\)\) \? 'miss'/);
   const blank = blockedHighlight({ brand: ' ', size: '9', width: 'D', id_text: '1', price: 5, photos: ['https://cdn.example/a.jpg'] }, LABELS);
   assert.equal(blank.blocked, true);
   assert.match(blank.line, /Missing Brand/);
