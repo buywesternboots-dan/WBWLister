@@ -6,7 +6,8 @@ import {
   blockedHighlight, chipButtons, CHIP_TESTS, inventoryView, isReady, PAGE_SIZE, pageForId, pageOf, SEARCH_DEBOUNCE_MS, selectAllIds,
   selectionMatches, selectionWithin, womenWideCheck,
 } from '../lib/inventory-view.js';
-import { blocksApproval } from '../lib/publish.js';
+import { approvePlan } from '../lib/wbw.js';
+import { blocksApproval, needsCheck, REQUIRED } from '../lib/publish.js';
 import { exportReadiness, isBlank } from '../lib/readiness.js';
 import { sessionToken } from '../lib/session.js';
 
@@ -87,16 +88,16 @@ test('sized for, boot type, and search narrow the same list the counts describe'
 
 test('group chips narrow rows and their counts; match ids stay the pre-chip list', () => {
   const open = inventoryView(base, { tab: 'sold' });
-  assert.equal(open.sections[0].chipCounts.check, 1);
-  assert.equal(open.sections[0].chipCounts.approved, 0);
+  assert.equal(open.chipCounts.check, 1);
+  assert.equal(open.chipCounts.approved, 0);
   assert.deepEqual(open.matchIds, [4]);
-  const checked = inventoryView(base, { tab: 'sold', chips: { sold: 'check' } });
+  const checked = inventoryView(base, { tab: 'sold', chip: 'check' });
   assert.deepEqual(checked.visibleRows.map(i => i.id), [4]);
-  assert.equal(checked.sections[0].chipCounts.check, checked.visibleRows.length);
+  assert.equal(checked.chipCounts.check, checked.visibleRows.length);
   assert.deepEqual(checked.matchIds, [4]);
 
-  const pending = inventoryView(base, { tab: 'pending', chips: { pending: 'price' } });
-  assert.equal(pending.sections[0].chipCounts.price, 1);
+  const pending = inventoryView(base, { tab: 'pending', chip: 'price' });
+  assert.equal(pending.chipCounts.price, 1);
   assert.deepEqual(pending.visibleRows.map(i => i.id), [5]);
   assert.deepEqual(pending.matchIds, [5]);
   assert.equal(isReady(base[0]), true);
@@ -113,7 +114,7 @@ test('group chips narrow rows and their counts; match ids stay the pre-chip list
   assert.deepEqual(mixed.page.rows.map(i => i.id), [3]);
   assert.equal(mixed.sections.find(s => s.key === 'boot').pageRows.length, 0);
   assert.deepEqual(mixed.sections.find(s => s.key === 'belt').pageRows.map(i => i.id), [3]);
-  assert.deepEqual(chipButtons({ price: 'Source price*', width: 'Width' }).slice(0, 2), [['check', 'Needs a check'], ['approved', 'Approved']]);
+  assert.deepEqual(chipButtons({ price: 'Source price*', width: 'Width' }).slice(0, 3), [['check', 'Needs a check'], ['noapprove', "Can't approve"], ['approved', 'Approved']]);
 });
 
 test('pages are 50 rows and select-all ids cover every page', () => {
@@ -156,10 +157,10 @@ test('select-all ids are the rows filters leave visible, on every page', () => {
   const open = inventoryView(items, { tab: 'review' });
   assert.deepEqual(open.matchIds, [4, 3, 2, 1]);
   assert.deepEqual(selectAllIds(open), [2, 1, 4, 3]);
-  const priced = inventoryView(items, { tab: 'review', chips: { boot: 'price' } });
+  const priced = inventoryView(items, { tab: 'review', chip: 'price' });
   assert.deepEqual(priced.matchIds, [4, 3, 2, 1]);
-  assert.deepEqual(priced.visibleRows.map(i => i.id), [2, 4, 3]);
-  assert.deepEqual(selectAllIds(priced), [2, 4, 3]);
+  assert.deepEqual(priced.visibleRows.map(i => i.id), [2, 4]);
+  assert.deepEqual(selectAllIds(priced), [2, 4]);
   assert.equal(selectionMatches(new Set(selectAllIds(priced)), selectAllIds(priced)), true);
   assert.equal(selectionMatches(new Set(priced.matchIds), selectAllIds(priced)), false);
   const hidden = selectionWithin(new Set([1, 2, 9]), selectAllIds(priced));
@@ -169,7 +170,7 @@ test('select-all ids are the rows filters leave visible, on every page', () => {
   assert.equal(selectionWithin(new Set(), []).size, 0);
 
   const many = Array.from({ length: 120 }, (_, n) => row(n + 1, { price: (n + 1) % 2 === 0 ? null : 100 }));
-  const page = inventoryView(many, { chips: { boot: 'price' }, page: 1 });
+  const page = inventoryView(many, { chip: 'price', page: 1 });
   const ids = selectAllIds(page);
   assert.equal(page.matchIds.length, 120);
   assert.equal(ids.length, 60);
@@ -250,8 +251,8 @@ const exportReady = extra => row(1, {
 
 test('export block chips use the same tests as approval and export readiness', () => {
   const buttons = chipButtons(LABELS);
-  assert.deepEqual(buttons.slice(0, 4), [
-    ['check', 'Needs a check'], ['approved', 'Approved'], ['ready', 'Ready'], ['blocked', 'Blocked at export'],
+  assert.deepEqual(buttons.slice(0, 5), [
+    ['check', 'Needs a check'], ['noapprove', "Can't approve"], ['approved', 'Approved'], ['ready', 'Ready'], ['blocked', 'Blocked at export'],
   ]);
   const byKey = Object.fromEntries(buttons);
   assert.equal(byKey.price, 'Missing Source price');
@@ -340,37 +341,36 @@ test('blocked chip counts match export readiness and select-all follows them', (
     exportReady({ id: 8, boot: 'other', id_text: null, created_at: '2026-08-01T00:00:00.000Z' }),
   ];
   const open = inventoryView(items, { tab: 'review' });
-  const boot = open.sections.find(s => s.key === 'boot');
-  const belt = open.sections.find(s => s.key === 'belt');
   const count = (rows, phrase) => rows.filter(i => exportReadiness(i).missing.includes(phrase)).length;
   const blocked = rows => rows.filter(i => !exportReadiness(i).ready).length;
-  assert.equal(boot.chipCounts.brand, count(boot.rows, 'no brand'));
-  assert.equal(boot.chipCounts.size, count(boot.rows, 'missing size'));
-  assert.equal(boot.chipCounts.photos, count(boot.rows, 'too few photos'));
-  assert.equal(boot.chipCounts.blocked, blocked(boot.rows));
-  assert.equal(belt.chipCounts.width, count(belt.rows, 'missing width'));
-  assert.equal(belt.chipCounts.id_text, belt.rows.filter(CHIP_TESTS.id_text).length);
-  assert.equal(belt.chipCounts.id_text, 1);
-  assert.equal(belt.chipCounts.noprice, count(belt.rows, 'no price'));
-  assert.equal(belt.chipCounts.price, belt.rows.filter(i => blocksApproval(i).includes('price')).length);
-  assert.equal(belt.chipCounts.blocked, blocked(belt.rows));
-  assert.equal(belt.chipCounts.noprice, 1);
-  assert.equal(belt.chipCounts.price, 1);
-  assert.notEqual(belt.rows.find(i => i.id === 5 && exportReadiness(i).ready), undefined);
+  assert.equal(open.chipCounts.brand, count(open.shown, 'no brand'));
+  assert.equal(open.chipCounts.size, count(open.shown, 'missing size'));
+  assert.equal(open.chipCounts.photos, count(open.shown, 'too few photos'));
+  assert.equal(open.chipCounts.blocked, blocked(open.shown));
+  assert.equal(open.chipCounts.width, count(open.shown, 'missing width'));
+  assert.equal(open.chipCounts.id_text, open.shown.filter(CHIP_TESTS.id_text).length);
+  assert.equal(open.chipCounts.id_text, 2);
+  assert.equal(open.chipCounts.noprice, count(open.shown, 'no price'));
+  assert.equal(open.chipCounts.price, open.shown.filter(i => blocksApproval(i).includes('price')).length);
+  assert.equal(open.chipCounts.noprice, 1);
+  assert.equal(open.chipCounts.price, 1);
+  assert.equal(open.chipCounts.photos, 2);
+  assert.deepEqual(open.shown.filter(CHIP_TESTS.photos).map(i => i.boot).sort(), ['boot', 'other']);
+  assert.notEqual(open.shown.find(i => i.id === 5 && exportReadiness(i).ready), undefined);
 
-  const onlyBlocked = inventoryView(items, { tab: 'review', chips: { boot: 'blocked', belt: 'blocked', other: 'blocked' } });
+  const onlyBlocked = inventoryView(items, { tab: 'review', chip: 'blocked' });
   assert.deepEqual(selectAllIds(onlyBlocked), onlyBlocked.visibleRows.map(i => i.id));
   assert.deepEqual(onlyBlocked.visibleRows.map(i => i.id).sort((a, b) => a - b), [2, 3, 4, 6, 7]);
-  const styleMissing = inventoryView(items, { tab: 'review', chips: { boot: 'id_text', belt: 'id_text', other: 'id_text' } });
+  const styleMissing = inventoryView(items, { tab: 'review', chip: 'id_text' });
   assert.deepEqual(styleMissing.visibleRows.map(i => i.id), [4, 8]);
   assert.equal(exportReadiness(items.find(i => i.id === 8)).ready, true);
   assert.equal(blockedHighlight(items.find(i => i.id === 8), LABELS).className, '');
   assert.equal(blockedHighlight(items.find(i => i.id === 8), LABELS).line, 'Ready for export');
-  const noPhotos = inventoryView(items, { tab: 'review', chips: { boot: 'photos', belt: 'photos', other: 'photos' } });
+  const noPhotos = inventoryView(items, { tab: 'review', chip: 'photos' });
   assert.deepEqual(selectAllIds(noPhotos).sort((a, b) => a - b), [3, 7]);
-  const noPrice = inventoryView(items, { tab: 'review', chips: { boot: 'noprice', belt: 'noprice', other: 'noprice' } });
+  const noPrice = inventoryView(items, { tab: 'review', chip: 'noprice' });
   assert.deepEqual(selectAllIds(noPrice), [6]);
-  const priced = inventoryView(items, { tab: 'review', chips: { boot: 'price', belt: 'price', other: 'price' } });
+  const priced = inventoryView(items, { tab: 'review', chip: 'price' });
   assert.deepEqual(selectAllIds(priced), [5]);
 
   const many = Array.from({ length: 120 }, (_, n) => exportReady({
@@ -378,13 +378,126 @@ test('blocked chip counts match export readiness and select-all follows them', (
     photos: n % 2 === 0 ? [] : ['https://cdn.example/a.jpg'],
     created_at: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(),
   }));
-  const page = inventoryView(many, { chips: { boot: 'photos' }, page: 1 });
+  const page = inventoryView(many, { chip: 'photos', page: 1 });
   const ids = selectAllIds(page);
   assert.equal(ids.length, 60);
   assert.equal(page.page.pages > 1, true);
   assert.equal(ids.some(id => !page.page.rows.some(row => row.id === id)), true);
   assert.deepEqual(ids, page.visibleRows.map(i => i.id));
   assert.equal(ids.every(id => !exportReadiness(many.find(i => i.id === id)).ready), true);
+});
+
+test('one chip filters Boots and Other together and select-all covers every page', () => {
+  const items = [
+    row(1, { boot: 'boot', brand: 'Ariat', created_at: '2026-01-01T00:00:00.000Z' }),
+    row(2, { boot: 'boot', brand: '   ', created_at: '2026-02-01T00:00:00.000Z' }),
+    row(3, { boot: 'other', brand: '', created_at: '2026-03-01T00:00:00.000Z' }),
+    row(4, { boot: 'other', brand: 'Lucchese', created_at: '2026-04-01T00:00:00.000Z' }),
+    row(5, { boot: 'unsure', brand: 'Ariat', created_at: '2026-05-01T00:00:00.000Z' }),
+  ];
+  const open = inventoryView(items, { tab: 'review' });
+  assert.equal(open.chipCounts.brand, 2);
+  assert.deepEqual(open.sections.map(s => s.key), ['boot', 'unsure', 'other']);
+  const filtered = inventoryView(items, { tab: 'review', chip: 'brand' });
+  assert.deepEqual(filtered.visibleRows.map(i => i.id), [2, 3]);
+  assert.deepEqual(filtered.sections.map(s => s.key), ['boot', 'other']);
+  assert.equal(filtered.sections.find(s => s.key === 'unsure'), undefined);
+  assert.equal(filtered.chipCounts.brand, 2);
+  assert.deepEqual(filtered.matchIds, [5, 4, 3, 2, 1]);
+  assert.deepEqual(selectAllIds(filtered), filtered.visibleRows.map(i => i.id));
+  assert.equal(filtered.sections.find(s => s.key === 'boot').visible.length, 1);
+  assert.equal(filtered.sections.find(s => s.key === 'other').visible.length, 1);
+
+  const many = Array.from({ length: 180 }, (_, n) => row(n + 1, {
+    boot: n % 2 ? 'other' : 'boot',
+    brand: n % 4 === 0 || n % 4 === 1 ? '   ' : 'Ariat',
+    created_at: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(),
+  }));
+  const page = inventoryView(many, { tab: 'review', chip: 'brand', page: 1 });
+  const ids = selectAllIds(page);
+  const blank = many.filter(i => isBlank(i.brand));
+  assert.equal(ids.length, blank.length);
+  assert.equal(page.page.pages > 1, true);
+  assert.equal(page.page.rows.length, PAGE_SIZE);
+  assert.equal(ids.some(id => !page.page.rows.some(item => item.id === id)), true);
+  assert.deepEqual(ids, page.visibleRows.map(i => i.id));
+  assert.equal(ids.some(id => many.find(i => i.id === id).boot === 'boot'), true);
+  assert.equal(ids.some(id => many.find(i => i.id === id).boot === 'other'), true);
+  assert.equal(page.chipCounts.brand, ids.length);
+  assert.equal(page.sections.some(s => s.visible.length === 0), false);
+
+  const screen = read('app/screen.js');
+  const barAt = screen.indexOf('className="bar"');
+  const chipAt = screen.indexOf('data-chip-row');
+  const pagerAt = screen.indexOf('data-inventory-pager');
+  const headingAt = screen.indexOf('<h2>{l} ({section.visible.length})</h2>');
+  assert.equal(barAt < chipAt && chipAt < pagerAt && pagerAt < headingAt, true);
+  assert.equal(screen.includes('section.chipCounts'), false);
+  assert.match(screen, /setChip\(null\)/);
+  assert.match(screen, /setChip\(chip === fk \? null : fk\)/);
+  assert.match(screen, /view\.chipCounts\[fk\]/);
+});
+
+test("Can't approve uses blocksApproval, including whitespace, and matches approvePlan", () => {
+  const seller = { email: 'ada@shop.test' };
+  const rejects = item => {
+    try { approvePlan('seller', seller, [item], [item.id], {}); return false; }
+    catch (e) { return String(e.message).startsWith('Still missing:'); }
+  };
+  for (const field of REQUIRED) {
+    for (const value of [undefined, null, '', ' ', '   ', '\t', '\n', ' \t\n ']) {
+      const item = exportReady({ id: 1, [field]: value, approved_at: null });
+      assert.equal(CHIP_TESTS[field](item), blocksApproval(item).includes(field), `${field} ${JSON.stringify(value)}`);
+      assert.equal(CHIP_TESTS[field](item), true, `${field} ${JSON.stringify(value)}`);
+    }
+    const filled = exportReady({ id: 1, [field]: field === 'price' ? 0 : 'Set', approved_at: null });
+    assert.equal(CHIP_TESTS[field](filled), blocksApproval(filled).includes(field));
+    assert.equal(blocksApproval(filled).includes(field), false);
+  }
+  const items = [
+    exportReady({ id: 1, boot: 'boot', approved_at: null, price: '   ', created_at: '2026-01-01T00:00:00.000Z' }),
+    exportReady({ id: 2, boot: 'other', approved_at: null, title: '\t', brand: '  ', created_at: '2026-02-01T00:00:00.000Z' }),
+    exportReady({ id: 3, boot: 'belt', approved_at: null, created_at: '2026-03-01T00:00:00.000Z' }),
+    exportReady({ id: 4, boot: 'other', approved_at: null, sized_for: ' \n ', created_at: '2026-04-01T00:00:00.000Z' }),
+    exportReady({ id: 5, boot: 'boot', approved_at: null, condition: '', created_at: '2026-05-01T00:00:00.000Z' }),
+  ];
+  for (const item of items) assert.equal(CHIP_TESTS.noapprove(item), needsCheck(item) && blocksApproval(item).length > 0);
+  const view = inventoryView(items, { tab: 'review' });
+  const rejected = items.filter(rejects);
+  assert.deepEqual(rejected.map(i => i.id).sort((a, b) => a - b), [1, 2, 4, 5]);
+  assert.equal(view.chipCounts.noapprove, rejected.length);
+  assert.equal(view.chipCounts.noapprove, items.filter(CHIP_TESTS.noapprove).length);
+  for (const item of items) assert.equal(CHIP_TESTS.noapprove(item), rejects(item));
+  const filtered = inventoryView(items, { tab: 'review', chip: 'noapprove' });
+  assert.deepEqual(filtered.visibleRows.map(i => i.id), [5, 1, 4, 2]);
+  assert.deepEqual(filtered.sections.map(s => s.key), ['boot', 'other']);
+  assert.deepEqual(selectAllIds(filtered), filtered.visibleRows.map(i => i.id));
+  assert.equal(filtered.chipCounts.noapprove, view.chipCounts.noapprove);
+  const held = exportReady({ id: 9, approved_at: '2026-01-02T00:00:00.000Z', brand: '   ' });
+  assert.equal(needsCheck(held), false);
+  assert.equal(blocksApproval(held).includes('brand'), true);
+  assert.equal(CHIP_TESTS.noapprove(held), false);
+  assert.equal(rejects(held), true);
+
+  const names = Object.fromEntries(chipButtons(LABELS));
+  const both = blockedHighlight(items.find(i => i.id === 2), LABELS);
+  assert.equal(both.className, 'blocked');
+  assert.match(both.line, /^Blocked at export: /);
+  assert.equal(both.approveLine, `Can't approve: ${blocksApproval(items.find(i => i.id === 2)).map(f => names[f]).join(', ')}`);
+  assert.match(both.approveLine, /Missing Listing title/);
+  assert.match(both.approveLine, /Missing Brand/);
+  const only = blockedHighlight(items.find(i => i.id === 5), LABELS);
+  assert.equal(exportReadiness(items.find(i => i.id === 5)).ready, true);
+  assert.equal(only.line, 'Ready for export');
+  assert.equal(only.className, 'blocked');
+  assert.equal(only.approveLine, `Can't approve: ${names.condition}`);
+  const ready = blockedHighlight(items.find(i => i.id === 3), LABELS);
+  assert.equal(ready.className, '');
+  assert.equal(ready.approveLine, '');
+  const screen = read('app/screen.js');
+  assert.match(screen, /data-approve-line/);
+  assert.match(screen, /\{block\.approveLine\}/);
+  assert.match(screen, /block\.className/);
 });
 
 test('the inventory row paints a blocked item with the chip words', () => {
