@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { approvalRecord, assertCanPublish, blocksApproval, clearedApproval, liveRecord, needsCheck, pushStub, REQUIRED } from '../lib/publish';
 
-const ready = { id: 7, price: 100, title: 'Boot', brand: 'Ariat', sized_for: 'Men', condition: 'New', approved_at: '2026-01-02T00:00:00.000Z', approved_by: 'ada@shop.test', status: 'published' };
+const ready = { id: 7, price: 100, title: 'Boot', brand: 'Ariat', sized_for: 'Men', condition: 'New', photos: ['https://cdn.example/a.jpg', 'https://cdn.example/b.jpg'], approved_at: '2026-01-02T00:00:00.000Z', approved_by: 'ada@shop.test', status: 'published' };
 
 test('approving a listing publishes it immediately through the mock export', () => {
   const live = liveRecord('  Ada@Shop.TEST ', '2026-10-22T00:00:00.000Z');
@@ -26,6 +26,10 @@ test('a listing needs the seller check until it has an approver, and a seller ed
 test('approval waits for the required fields, including ones the seller just typed', () => {
   assert.deepEqual(blocksApproval({ ...ready, brand: '  ' }), ['brand']);
   assert.deepEqual(blocksApproval(ready), []);
+  assert.deepEqual(blocksApproval({ ...ready, photos: [] }), ['photos']);
+  assert.deepEqual(blocksApproval({ ...ready, photos: ['https://cdn.example/a.jpg'] }), ['photos']);
+  assert.deepEqual(blocksApproval({ ...ready, photos: ['https://cdn.example/a.jpg'], photos_ok: true }), []);
+  assert.deepEqual(blocksApproval({ ...ready, photos: null, photos_ok: 't' }), []);
   assert.deepEqual(REQUIRED, ['price', 'title', 'brand', 'sized_for', 'condition']);
 });
 
