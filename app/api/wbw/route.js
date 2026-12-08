@@ -1,6 +1,6 @@
 import { actorFrom } from '../../../lib/access';
 import { handle, HttpError } from '../../../lib/http';
-import { connectSeller, importListings, readHealth, readSellerStatus, redactSecret } from '../../../lib/wbw-api';
+import { connectSeller, importListings, readHealth, relinkSeller, readSellerStatus, redactSecret } from '../../../lib/wbw-api';
 import * as wbw from '../../../lib/wbw';
 
 export const dynamic = 'force-dynamic';
@@ -10,6 +10,7 @@ const db = {
   getSeller: wbw.getSeller,
   assignExternalSellerId: wbw.assignExternalSellerId,
   clearExternalSellerId: wbw.clearExternalSellerId,
+  relinkExternalSellerId: wbw.relinkExternalSellerId,
   saveSellerWbw: wbw.saveSellerWbw,
   getItemsByIds: wbw.getItemsByIds,
   saveItemWbw: wbw.saveItemWbw,
@@ -32,6 +33,7 @@ export async function wbwApi(req, database = db, env = process.env, deps = {}) {
     if (action === 'health' && req.method === 'GET') return await readHealth(env, deps);
     if (action === 'status' && req.method === 'GET') return await readSellerStatus(database, url.searchParams.get('seller'), env, deps);
     if (action === 'seller' && req.method === 'POST') return await connectSeller(database, payload, env, deps);
+    if (action === 'relink' && req.method === 'POST') return await relinkSeller(database, payload);
     if (action === 'import' && req.method === 'POST') return await importListings(database, payload, env, deps);
     throw new HttpError('Unknown request.', 400);
   } catch (e) {

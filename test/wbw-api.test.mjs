@@ -51,6 +51,13 @@ function dbWith() {
       const row = sellers.get(name);
       if (row && !row.wbw_seller_id) row.wbw_external_id = null;
     },
+    async relinkExternalSellerId(name, when) {
+      const row = sellers.get(name);
+      if (!row?.wbw_external_id) return null;
+      row.notes = `${row.notes ? `${row.notes}\n` : ''}WBW relink ${when}: old external id ${row.wbw_external_id}, old WBW seller id ${row.wbw_seller_id || 'none'}.`;
+      Object.assign(row, { wbw_external_id: '33333333-3333-4333-8333-333333333333', wbw_seller_id: null, wbw_signed_up: null, wbw_accepted: null, wbw_username: null });
+      return { ...row };
+    },
     async saveSellerWbw(name, patch) {
       const row = sellers.get(name);
       Object.assign(row, patch);
@@ -759,4 +766,29 @@ test('payload fingerprint is stable across mapListing and Check items does not r
   } }, { seller }).listing;
   assert.notEqual(payloadFingerprint(flipped), payloadFingerprint(first));
   assert.equal(payloadFingerprint(first), payloadFingerprint({ ...first, shipping_type: 'conus', shipping_cost: '18' }));
+});
+
+test('relink gives a seller a new external id, keeps the old ids in notes, and calls nothing', async () => {
+  const admin = await sessionToken('admin', ENV.APP_PASSWORD);
+  const seller = await sessionToken('seller:ada', ENV.APP_PASSWORD);
+  const db = dbWith();
+  ada(db);
+  db.items.push(boot({ wbw_listing_id: '2487', wbw_seller_id: 'wbw-seller-9' }));
+  const seen = mockFetch(() => jsonRes(200, { ok: true }));
+  await assert.rejects(() => wbwApi(req('POST', seller, { action: 'relink', seller: 'ada', confirm: true }), db, ENV, seen), /Only an admin/);
+  await assert.rejects(() => wbwApi(req('POST', admin, { action: 'relink', seller: 'ada' }), db, ENV, seen), /confirm: true/);
+  await assert.rejects(() => wbwApi(req('POST', admin, { action: 'relink', seller: 'nobody', confirm: true }), db, ENV, seen), /not found/);
+  const out = await wbwApi(req('POST', admin, { action: 'relink', seller: 'ada', confirm: true }), db, ENV, seen);
+  assert.equal(out.ok, true);
+  assert.equal(out.seller.wbw_external_id, '33333333-3333-4333-8333-333333333333');
+  assert.equal(out.seller.wbw_seller_id, null);
+  assert.equal(out.seller.wbw_signed_up, null);
+  assert.match(out.seller.notes, /old external id 11111111-1111-4111-8111-111111111111/);
+  assert.match(out.seller.notes, /old WBW seller id wbw-seller-9/);
+  assert.equal(out.seller.email, 'ada@shop.test');
+  assert.equal(db.items[0].wbw_listing_id, '2487');
+  assert.equal(seen.calls.length, 0);
+  const unlinked = dbWith();
+  unlinked.sellers.set('bea', { name: 'bea', email: 'b@x.test', display_name: 'Bea', location: 'Austin, TX' });
+  await assert.rejects(() => wbwApi(req('POST', admin, { action: 'relink', seller: 'bea', confirm: true }), unlinked, ENV, seen), /no WBW link/);
 });
